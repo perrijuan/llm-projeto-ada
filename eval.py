@@ -96,6 +96,7 @@ FIELDS = [
     "indice_avaliacao", "pergunta", "resposta_base",
     "resposta_qlora", "resposta_dataset",
     "seed", "modelo_base", "quantizacao_bits", "max_new_tokens",
+    # <-- NOVAS COLUNAS ABAIXO
     "bert_p_base", "bert_r_base", "bert_f1_base",
     "llm_score_base", "llm_justificativa_base",
     "bert_p_qlora", "bert_r_qlora", "bert_f1_qlora",
