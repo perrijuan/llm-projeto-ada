@@ -1,0 +1,52 @@
+# Variáveis locais e credenciais
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+
+# Ambientes Python e caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+unsloth_compiled_cache/
+.cache/
+
+# Dados locais: versiona somente as instruções
+dataset/*
+!dataset/README.md
+
+# Modelos, resultados, bancos e logs
+saida/
+mlruns/
+mlartifacts/
+ml_flow/
+optuna/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.log
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.onnx
+
+# Arquivos do sistema e editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+.ipynb_checkpoints/

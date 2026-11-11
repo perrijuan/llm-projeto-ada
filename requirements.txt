@@ -1,0 +1,16 @@
+# Instale PyTorch e torchvision compatíveis com a sua versão de CUDA primeiro.
+unsloth
+unsloth_zoo
+transformers>=5.2.0,<6
+trl>=0.24.0,<1
+datasets>=4.3.0,<5
+accelerate
+peft
+bitsandbytes
+sentencepiece
+pillow
+openpyxl>=3.1,<4
+
+# Gráficos do benchmark (backend Agg, sem GUI).
+matplotlib>=3.8,<4
+
