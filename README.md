@@ -224,3 +224,17 @@ Os arquivos de respostas anteriores mantêm a proteção contra sobrescrita do
 `eval.py`. A instrumentação não altera os hiperparâmetros nem executa treino durante
 a geração dos gráficos. O fluxo separado de busca em `optuna.py` não é instrumentado
 por estas entradas de `train.py`/`eval.py`.
+
+## Avaliação de Métricas (BERTScore e LLM as a Judge)
+
+O script eval.py agora inclui avaliação automática das respostas utilizando duas abordagens:
+BERTScore: Mede a similaridade semântica (Precision, Recall e F1) entre a resposta gerada e a resposta de referência do dataset, configurado para o idioma português (lang='pt').
+
+LLM as a Judge: Utiliza um segundo modelo de linguagem para avaliar a resposta candidata contra a de referência, atribuindo uma nota e justificando a decisão.
+
+Pré-requisitos para Avaliação (LLM as a Judge)
+Para que a avaliação com LLM as a Judge funcione, é obrigatório ter o Ollama instalado e rodando na sua máquina. O avaliador utiliza a API local do Ollama para consultar o modelo Atla Selene 1 Mini (8B), sem enviar seus dados para fora.
+
+Antes de rodar o eval.py, baixe o modelo de juiz no terminal: ollama pull atla/selene-mini
+
+Certifique-se de que instalou as dependências corretas (as bibliotecas bert-score e ollama foram incluídas em requirements.txt). Os resultados finais, incluindo as notas do juiz e os scores de semântica, são gravados lado a lado no arquivo eval_comparisons.csv.
