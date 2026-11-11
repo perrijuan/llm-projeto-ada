@@ -1,4 +1,4 @@
-"""Gera respostas do modelo base em 4 bits e do modelo com o LoRA treinado."""
+"""Gera respostas do modelo base em 4 bits e do modelo com o LoRA treinado e avalia com BERTScore e LLM as a Judge."""
 
 import argparse
 from contextlib import nullcontext
@@ -7,46 +7,103 @@ import gc
 import json
 from pathlib import Path
 from bert_score import BERTScorer
+import ollama  # <-- NOVO IMPORT
 
 from benchmark import benchmark_run
 from data_clean import load_data
 from train import DATASET_PATH, EVAL_RATIO, MAX_LENGTH, OUTPUT_DIR
 
 
+# === CLASSES DE AVALIAÇÃO ===
+
 class BertScore:
     nome = 'bert_score'
     escopo = 'pergunta'
 
     def __init__(self, lang='pt'):
-        # Inicializado em português para o dataset MedPT
         self.scorer = BERTScorer(lang=lang)
 
     def avaliar_pergunta(self, row):
         prediction, reference = row.get('prediction') or '', row.get('reference') or ''
         if not prediction.strip() or not reference.strip():
-            # Texto vazio quebra o tokenizer em algumas versões; resposta vazia conta como 0.
             return {'bert_p': 0.0, 'bert_r': 0.0, 'bert_f1': 0.0}
         
         p, r, f1 = self.scorer.score([prediction], [reference])
         return {'bert_p': p.item(), 'bert_r': r.item(), 'bert_f1': f1.item()}
 
+class LLMJudge:
+    nome = 'llm_as_a_judge'
+    escopo = 'pergunta'
+
+    def __init__(self, model_name='atla/selene-mini'):
+        self.model_name = model_name
+
+    def avaliar_pergunta(self, row):
+        question = row.get('question', '')
+        reference = row.get('reference', '')
+        prediction = row.get('prediction', '')
+
+        if not prediction.strip() or not reference.strip():
+            return {'llm_score': 0, 'llm_justificativa': 'Resposta ou referência vazia.'}
+
+        prompt = f"""Você é um juiz avaliando respostas médicas.
+Sua tarefa é avaliar a resposta candidata comparando-a com a resposta de referência para a pergunta dada.
+
+[Critérios de Pontuação]
+Escala de 0 a 10:
+- 0: Contradição ou erro essencial.
+- 5: Resposta parcialmente correta com omissões relevantes.
+- 10: Equivalência nos fatos essenciais.
+Você pode usar valores intermediários na escala se necessário.
+
+[Entradas]
+Pergunta: {question}
+Resposta de Referência: {reference}
+Resposta Candidata: {prediction}
+
+[Formato de Saída Obrigatório]
+Devolva APENAS um objeto JSON válido com as seguintes chaves:
+"nota": (número inteiro de 0 a 10)
+"justificativa": (texto explicando a nota e apontando os trechos que sustentam o julgamento)
+"""
+        try:
+            # O parâmetro format='json' força a Selene a retornar a estrutura correta
+            response = ollama.chat(model=self.model_name, messages=[
+                {'role': 'system', 'content': 'Você é um avaliador rigoroso que retorna estritamente JSON válido.'},
+                {'role': 'user', 'content': prompt}
+            ], format='json')
+
+            resultado = json.loads(response['message']['content'])
+            return {
+                'llm_score': int(resultado.get('nota', 0)),
+                'llm_justificativa': resultado.get('justificativa', 'Sem justificativa gerada.')
+            }
+        except Exception as e:
+            return {'llm_score': 0, 'llm_justificativa': f'Erro na chamada do Ollama: {str(e)}'}
+
+
+# === CONFIGURAÇÕES GERAIS ===
 
 RESULTS_PATH = OUTPUT_DIR / "eval_comparisons.jsonl"
 CSV_PATH = OUTPUT_DIR / "eval_comparisons.csv"
 BASE_PATH = OUTPUT_DIR / "eval_base_predictions.jsonl"
-EVAL_QUESTION_LIMIT = 300  # Mesmas perguntas nas duas rodadas.
-MAX_NEW_TOKENS = 160  # Mesmo limite usado nas prévias do treino. posso definir se vou mudar isso 
+EVAL_QUESTION_LIMIT = 300  
+MAX_NEW_TOKENS = 160  
+MODELO_JUIZ = "atla/selene-mini" 
+
+# Atualizando as colunas do CSV para incluir as justificativas do LLM Judge
 FIELDS = [
     "indice_avaliacao", "pergunta", "resposta_base",
     "resposta_qlora", "resposta_dataset",
     "seed", "modelo_base", "quantizacao_bits", "max_new_tokens",
     "bert_p_base", "bert_r_base", "bert_f1_base",
-    "bert_p_qlora", "bert_r_qlora", "bert_f1_qlora"
+    "llm_score_base", "llm_justificativa_base",
+    "bert_p_qlora", "bert_r_qlora", "bert_f1_qlora",
+    "llm_score_qlora", "llm_justificativa_qlora"
 ]
 
 
 def load_remaining_examples(dataset_path: Path, model_dir: Path, eval_ratio: float):
-    """Reproduz a divisão original e seleciona até 10 perguntas após as prévias."""
     seed = int((model_dir / "seed.txt").read_text(encoding="utf-8").strip())
     comparisons = json.loads(
         (model_dir / "comparisons.json").read_text(encoding="utf-8")
@@ -75,12 +132,12 @@ def generate_responses(
     results_path=RESULTS_PATH, csv_path=CSV_PATH, base_path=BASE_PATH,
     benchmark=None,
 ):
-    """Executa duas rodadas completas; preserva a primeira mesmo se a segunda falhar."""
     phase = benchmark.phase if benchmark is not None else lambda name: nullcontext()
     step = (lambda: benchmark.step(samples=1)) if benchmark is not None else nullcontext
     
-    print("A carregar modelo do BERTScore...")
+    print("A carregar modelo do BERTScore e iniciar o LLM Judge via Ollama...")
     bert_metric = BertScore(lang='pt')
+    llm_judge = LLMJudge(model_name=MODELO_JUIZ)
 
     for path in (base_path, results_path, csv_path):
         if path.exists():
@@ -108,8 +165,13 @@ def generate_responses(
                         model, tokenizer, example["Question"], max_new_tokens=MAX_NEW_TOKENS
                     )
                 
+                # Avaliação BERTScore
                 metricas_base = bert_metric.avaliar_pergunta(
                     {'prediction': prediction, 'reference': example["Answer"]}
+                )
+                # Avaliação LLM Judge
+                llm_avaliacao = llm_judge.avaliar_pergunta(
+                    {'question': example["Question"], 'prediction': prediction, 'reference': example["Answer"]}
                 )
 
                 record = {
@@ -124,12 +186,14 @@ def generate_responses(
                     "bert_p_base": metricas_base['bert_p'],
                     "bert_r_base": metricas_base['bert_r'],
                     "bert_f1_base": metricas_base['bert_f1'],
+                    "llm_score_base": llm_avaliacao['llm_score'],
+                    "llm_justificativa_base": llm_avaliacao['llm_justificativa'],
                 }
                 records.append(record)
                 with phase("results_saving"):
                     base_output.write(json.dumps(record, ensure_ascii=False) + "\n")
                     base_output.flush()
-                print(f"[Base {index}/{len(examples)}] Resposta salva.")
+                print(f"[Base {index}/{len(examples)}] Resposta avaliada e salva.")
         finally:
             del model, tokenizer
             with phase("memory_release"):
@@ -145,14 +209,21 @@ def generate_responses(
                         model, tokenizer, record["pergunta"], max_new_tokens=MAX_NEW_TOKENS
                     )
                 
+                # Avaliação BERTScore
                 metricas_qlora = bert_metric.avaliar_pergunta(
                     {'prediction': prediction, 'reference': record["resposta_dataset"]}
+                )
+                # Avaliação LLM Judge
+                llm_avaliacao = llm_judge.avaliar_pergunta(
+                    {'question': record["pergunta"], 'prediction': prediction, 'reference': record["resposta_dataset"]}
                 )
 
                 record["resposta_qlora"] = prediction
                 record["bert_p_qlora"] = metricas_qlora['bert_p']
                 record["bert_r_qlora"] = metricas_qlora['bert_r']
                 record["bert_f1_qlora"] = metricas_qlora['bert_f1']
+                record["llm_score_qlora"] = llm_avaliacao['llm_score']
+                record["llm_justificativa_qlora"] = llm_avaliacao['llm_justificativa']
 
                 record = {field: record[field] for field in FIELDS}
                 with phase("results_saving"):
@@ -160,7 +231,7 @@ def generate_responses(
                     writer.writerow(record)
                     output.flush()
                     csv_output.flush()
-                print(f"[QLoRA {index}/{len(records)}] Respostas salvas.")
+                print(f"[QLoRA {index}/{len(records)}] Respostas avaliadas e salvas.")
         finally:
             del model, tokenizer
             with phase("memory_release"):
@@ -208,7 +279,6 @@ def run_evaluation(args, bench=None) -> None:
             )
 
     with phase("runtime_imports"):
-        # Importa Unsloth antes de torch/transformers, como no treino.
         from qwen_core import FastLanguageModel, generate_answer
         import torch
         from transformers import set_seed
@@ -221,8 +291,6 @@ def run_evaluation(args, bench=None) -> None:
         raise RuntimeError("Esta configuração requer uma GPU com suporte a BF16.")
 
     def load_inference_model(model_name):
-        # Na primeira rodada, não chama get_peft_model nem carrega o adaptador.
-        # Na segunda, o Unsloth recupera o base e aplica os pesos LoRA salvos.
         set_seed(seed)
         model, tokenizer = FastLanguageModel.from_pretrained(
             model_name=model_name,
@@ -250,7 +318,6 @@ def run_evaluation(args, bench=None) -> None:
         examples, preview_count, seed, base_model, OUTPUT_DIR,
         load_inference_model, generate_answer, release_memory, benchmark=bench,
     )
-
 
 if __name__ == "__main__":
     main()
