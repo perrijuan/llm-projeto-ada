@@ -6,7 +6,7 @@ import csv
 import gc
 import json
 from pathlib import Path
-from bert_score import BERTScorer
+from bert_score import BERTScorer # <-- NOVO IMPORT
 import ollama  # <-- NOVO IMPORT
 
 from benchmark import benchmark_run
