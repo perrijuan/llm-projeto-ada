@@ -228,6 +228,7 @@ por estas entradas de `train.py`/`eval.py`.
 ## Avaliação de Métricas (BERTScore e LLM as a Judge)
 
 O script eval.py agora inclui avaliação automática das respostas utilizando duas abordagens:
+
 BERTScore: Mede a similaridade semântica (Precision, Recall e F1) entre a resposta gerada e a resposta de referência do dataset, configurado para o idioma português (lang='pt').
 
 LLM as a Judge: Utiliza um segundo modelo de linguagem para avaliar a resposta candidata contra a de referência, atribuindo uma nota e justificando a decisão.
