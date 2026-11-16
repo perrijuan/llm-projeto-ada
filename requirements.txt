@@ -11,6 +11,10 @@ sentencepiece
 pillow
 openpyxl>=3.1,<4
 
+# Métricas do eval: BERTScore e juiz LLM via Ollama.
+bert-score
+ollama
+
 # Gráficos do benchmark (backend Agg, sem GUI).
 matplotlib>=3.8,<4
 

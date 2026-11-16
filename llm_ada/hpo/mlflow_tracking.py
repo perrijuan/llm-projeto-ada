@@ -13,7 +13,9 @@ from pathlib import Path
 def configure_tracking(output: Path, experiment_name: str, tracking_uri=None):
     """Configure the local SQLite store and artifact directory (or a supplied URI)."""
     import mlflow
-    uri = tracking_uri or f"sqlite:///{output / 'mlflow.db'}"
+    # No Windows o Path renderiza barras invertidas, e o MLflow só aceita o
+    # caminho do SQLite com barras normais (sqlite:///C:/...).
+    uri = tracking_uri or f"sqlite:///{output.as_posix()}/mlflow.db"
     mlflow.set_tracking_uri(uri)
     experiment = mlflow.get_experiment_by_name(experiment_name)
     experiment_id = (experiment.experiment_id if experiment is not None else
