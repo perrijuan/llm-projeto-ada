@@ -9,9 +9,9 @@ from pathlib import Path
 from bert_score import BERTScorer # <-- NOVO IMPORT
 import ollama  # <-- NOVO IMPORT
 
-from benchmark import benchmark_run
-from data_clean import load_data
-from train import DATASET_PATH, EVAL_RATIO, MAX_LENGTH, OUTPUT_DIR
+from llm_ada.benchmark.benchmark import benchmark_run
+from llm_ada.dados.data_clean import load_data
+from llm_ada.treino.train import DATASET_PATH, EVAL_RATIO, MAX_LENGTH, OUTPUT_DIR
 
 
 # === CLASSES DE AVALIAÇÃO ===
@@ -248,19 +248,28 @@ def main() -> None:
         "--dry-run", action="store_true",
         help="Confere a seleção das perguntas sem carregar o modelo nem gerar respostas.",
     )
+    parser.add_argument(
+        "--modelo", type=Path, default=OUTPUT_DIR,
+        help=f"Pasta de saída do modelo fine-tunado (padrão: {OUTPUT_DIR}).",
+    )
     args = parser.parse_args()
     if args.dry_run:
         run_evaluation(args)
     else:
-        with benchmark_run("eval", OUTPUT_DIR) as bench:
+        with benchmark_run("eval", args.modelo) as bench:
             run_evaluation(args, bench)
 
 
 def run_evaluation(args, bench=None) -> None:
     phase = bench.phase if bench is not None else lambda name: nullcontext()
+    model_dir = Path(getattr(args, "modelo", OUTPUT_DIR))
+    results_path = model_dir / RESULTS_PATH.name
+    csv_path = model_dir / CSV_PATH.name
+    base_path = model_dir / BASE_PATH.name
+    print(f"Modelo fine-tunado: {model_dir}")
     with phase("dataset_selection"):
         seed, preview_count, examples = load_remaining_examples(
-            DATASET_PATH, OUTPUT_DIR, EVAL_RATIO
+            DATASET_PATH, model_dir, EVAL_RATIO
         )
     print(f"Seed do treino: {seed}")
     print(f"Prévias já realizadas: {preview_count}")
@@ -268,24 +277,24 @@ def run_evaluation(args, bench=None) -> None:
     if args.dry_run or not len(examples):
         return
     adapter_config = json.loads(
-        (OUTPUT_DIR / "adapter_config.json").read_text(encoding="utf-8")
+        (model_dir / "adapter_config.json").read_text(encoding="utf-8")
     )
     base_model = adapter_config.get("base_model_name_or_path")
     if not base_model:
         raise ValueError("adapter_config.json não informa base_model_name_or_path.")
-    for path in (BASE_PATH, RESULTS_PATH, CSV_PATH):
+    for path in (base_path, results_path, csv_path):
         if path.exists():
             raise FileExistsError(
                 f"O resultado já existe: {path}. Mova-o antes de executar novamente."
             )
 
     with phase("runtime_imports"):
-        from qwen_core import FastLanguageModel, generate_answer
+        from llm_ada.modelo.qwen_core import FastLanguageModel, generate_answer
         import torch
         from transformers import set_seed
 
-    if not (OUTPUT_DIR / "adapter_config.json").is_file():
-        raise FileNotFoundError(f"Adaptador treinado não encontrado em {OUTPUT_DIR}")
+    if not (model_dir / "adapter_config.json").is_file():
+        raise FileNotFoundError(f"Adaptador treinado não encontrado em {model_dir}")
     if not torch.cuda.is_available():
         raise RuntimeError("A inferência requer uma GPU NVIDIA com CUDA.")
     if not torch.cuda.is_bf16_supported():
@@ -316,8 +325,10 @@ def run_evaluation(args, bench=None) -> None:
             questions_per_round=len(examples), step_unit="generated response",
         )
     generate_responses(
-        examples, preview_count, seed, base_model, OUTPUT_DIR,
-        load_inference_model, generate_answer, release_memory, benchmark=bench,
+        examples, preview_count, seed, base_model, model_dir,
+        load_inference_model, generate_answer, release_memory,
+        results_path=results_path, csv_path=csv_path, base_path=base_path,
+        benchmark=bench,
     )
 
 if __name__ == "__main__":

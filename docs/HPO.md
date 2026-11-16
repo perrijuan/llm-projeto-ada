@@ -19,8 +19,8 @@ No ambiente existente do projeto:
 ```bash
 cd /caminho/para/llm_ada_github
 .venv/bin/python -m pip install -r requirements-hpo.txt
-.venv/bin/python optuna.py --dry-run
-.venv/bin/python optuna.py --n-trials 12
+.venv/bin/python -m llm_ada.hpo.optuna --dry-run
+.venv/bin/python -m llm_ada.hpo.optuna --n-trials 12
 ```
 
 `--dry-run` não precisa de Optuna/MLflow, não carrega modelos e não cria estudo.
@@ -47,7 +47,7 @@ um controle de observabilidade e overhead. Para incluir exatamente esse quarto
 parâmetro na busca, execute um estudo separado:
 
 ```bash
-.venv/bin/python optuna.py --study-name qwen-logging --n-trials 12 --tune-logging-steps
+.venv/bin/python -m llm_ada.hpo.optuna --study-name qwen-logging --n-trials 12 --tune-logging-steps
 ```
 
 Nesse modo, `logging_steps` varia entre 5, 10 e 20. Use tempo e curvas para
@@ -57,7 +57,7 @@ A métrica final de validação continua sendo o objetivo.
 Uma segunda etapa opcional inclui regularização e scheduler:
 
 ```bash
-.venv/bin/python optuna.py --study-name qwen-extended --n-trials 20 --extended
+.venv/bin/python -m llm_ada.hpo.optuna --study-name qwen-extended --n-trials 20 --extended
 ```
 
 `--extended` adiciona `weight_decay` em 0, 0.01 e 0.05, e `lr_scheduler_type`
@@ -86,7 +86,7 @@ do modelo base como artefatos de cada trial.
 Para tentar também o empacotamento no flavor Transformers do tutorial:
 
 ```bash
-.venv/bin/python optuna.py --n-trials 12 --log-transformers-model
+.venv/bin/python -m llm_ada.hpo.optuna --n-trials 12 --log-transformers-model
 ```
 
 Esse empacotamento depende da compatibilidade entre MLflow, Unsloth e a versão

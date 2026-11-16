@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 try:
     import mlflow
-    from mlflow_tracking import configure_tracking
+    from llm_ada.hpo.mlflow_tracking import configure_tracking
     AVAILABLE = True
 except ImportError:
     AVAILABLE = False
@@ -23,7 +23,7 @@ import json, sys
 from pathlib import Path
 from types import SimpleNamespace
 import mlflow
-import mlflow_tracking as tracking
+import llm_ada.hpo.mlflow_tracking as tracking
 config = json.loads(Path(sys.argv[1]).read_text())
 output = Path(config['output_dir'])
 tracking.version = lambda name: 'test-version'
@@ -86,7 +86,7 @@ class TrackingTests(unittest.TestCase):
 
     def test_optional_model_packaging_failure_preserves_results(self):
         from types import SimpleNamespace
-        import mlflow_tracking as tracking
+        import llm_ada.hpo.mlflow_tracking as tracking
         with TemporaryDirectory() as directory:
             output = Path(directory)
             configure_tracking(output, 'packaging-test')

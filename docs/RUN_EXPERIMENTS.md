@@ -6,9 +6,9 @@ A adaptação fica exclusivamente em `run_experiments.py`. O arquivo usa o
 ```bash
 cd /caminho/para/llm_ada_github
 # Conferir o plano sem GPU, sem consultar banco e sem criar arquivos:
-.venv/bin/python run_experiments.py --experiments 20 --dry-run
+.venv/bin/python -m llm_ada.hpo.run_experiments --experiments 20 --dry-run
 # Executar até 20 tentativas no total:
-.venv/bin/python run_experiments.py --experiments 20
+.venv/bin/python -m llm_ada.hpo.run_experiments --experiments 20
 ```
 
 As dependências são as mesmas de `optuna.py`, em `requirements-hpo.txt`, além do
@@ -27,7 +27,7 @@ Por padrão, o estudo se chama `qwen35-4b-experiments`. Um nome diferente cria
 outro estudo:
 
 ```bash
-.venv/bin/python run_experiments.py --experiments 30 --study-name busca-extended --extended
+.venv/bin/python -m llm_ada.hpo.run_experiments --experiments 30 --study-name busca-extended --extended
 ```
 
 A busca padrão varia épocas, learning rate e warmup. `--extended` acrescenta

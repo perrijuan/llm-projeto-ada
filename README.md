@@ -1,4 +1,4 @@
-> Cópia para Git: veja [GITHUB.md](GITHUB.md) para instalação e [LISTA_DE_CODIGOS.md](LISTA_DE_CODIGOS.md) para arquivos e comandos.
+> Cópia para Git: veja [GITHUB.md](docs/GITHUB.md) para instalação e [LISTA_DE_CODIGOS.md](docs/LISTA_DE_CODIGOS.md) para arquivos e comandos.
 
 # Qwen 3.5 4B com Unsloth
 
@@ -31,25 +31,37 @@ Depois execute:
 
 ```bash
 python -m pip install -U -r requirements.txt
-python train.py
+python -m llm_ada.treino.train
 ```
 
-`python unslooth.py` executa o mesmo fluxo. O arquivo `requiriments.txt` também
+`python -m llm_ada.treino.unslooth` executa o mesmo fluxo. O arquivo `requiriments.txt` também
 continua funcionando, mas o nome padrão é `requirements.txt`.
 A primeira execução baixa o modelo do Hugging Face e lê `dataset/dataset.xlsx`. Se necessário,
 configure `HF_TOKEN` no ambiente; não coloque tokens no código.
 
 ## Organização
 
-- `data_clean.py`: leitura do Excel, divisão dos dados e chat template.
-- `qwen_core.py`: carregamento, adaptadores LoRA e geração.
-- `train.py`: configurações e sequência do treino.
-- `eval.py`: geração de respostas em duas rodadas: base em 4 bits e base em 4 bits com o adaptador treinado.
-- `unslooth.py`: entrada alternativa para manter o arquivo original utilizável.
+```
+llm_ada/
+├── dados/data_clean.py           leitura do Excel, divisão dos dados e chat template
+├── modelo/qwen_core.py           carregamento, adaptadores LoRA e geração
+├── treino/train.py               configurações e sequência do treino
+├── treino/unslooth.py            entrada alternativa para o treino
+├── avaliacao/eval.py             respostas do base em 4 bits e do base + adaptador, com BERTScore e juiz
+├── benchmark/benchmark.py        tempos e relatórios de treino e avaliação
+├── benchmark/benchmark_plots.py  gráficos do benchmark
+└── hpo/                          optuna.py, run_experiments.py e mlflow_tracking.py
+docs/                             GITHUB, HPO, MLFLOW_GUIDE, RUN_EXPERIMENTS e LISTA_DE_CODIGOS
+tests/                            testes sem GPU
+dataset/ e saida/                 ficam na raiz do repositório
+```
 
-Altere as constantes no início de `train.py` para ajustar modelo, arquivo, proporção de avaliação,
+Execute os módulos a partir da raiz do repositório com `python -m`, por exemplo
+`python -m llm_ada.treino.train`.
+
+Altere as constantes no início de `llm_ada/treino/train.py` para ajustar modelo, arquivo, proporção de avaliação,
 contexto e pasta de saída. Os hiperparâmetros estão diretamente no `SFTConfig`;
-rank e camadas do LoRA ficam em `load_model`, em `qwen_core.py`.
+rank e camadas do LoRA ficam em `load_model`, em `llm_ada/modelo/qwen_core.py`.
 
 `SEED = None` sorteia um seed por execução. Esse mesmo valor é usado na divisão
 dos dados, na inicialização do LoRA e no trainer. Ele aparece no terminal e fica
@@ -106,8 +118,8 @@ Este exemplo é educacional e não valida o modelo para uso clínico.
 Depois do treino, execute:
 
 ```bash
-python eval.py --dry-run
-python eval.py
+python -m llm_ada.avaliacao.eval --dry-run
+python -m llm_ada.avaliacao.eval
 ```
 
 O primeiro comando confere a seleção sem carregar o modelo. O segundo
@@ -151,7 +163,7 @@ as duas rodadas. Os antigos `eval_predictions.*`, se existirem, são preservados
 
 ```bash
 python3 -m unittest discover -s tests -v
-python3 -m compileall -q data_clean.py qwen_core.py train.py unslooth.py
+python3 -m compileall -q llm_ada
 ```
 
 Os testes de preparação dos dados não exigem GPU nem download do modelo.
@@ -162,13 +174,13 @@ após validar o treino na sua GPU, registre as versões instaladas.
 ## Busca de hiperparâmetros
 
 O novo `optuna.py` executa trials QLoRA independentes e registra parâmetros,
-curvas, métricas e adaptadores no MLflow. Veja [HPO.md](HPO.md) para instalação,
+curvas, métricas e adaptadores no MLflow. Veja [HPO.md](docs/HPO.md) para instalação,
 espaços de busca, comandos, retomada e interpretação dos resultados.
 As dependências opcionais estão em `requirements-hpo.txt`.
 
 ## Benchmark automático de treino e avaliação
 
-`python train.py` e `python eval.py` agora registram tempos automaticamente.
+`python -m llm_ada.treino.train` e `python -m llm_ada.avaliacao.eval` agora registram tempos automaticamente.
 Cada execução cria uma pasta exclusiva dentro de
 `saida/qwen35-4b-medpt/benchmarks/train_<data>_<id>/` ou
 `saida/qwen35-4b-medpt/benchmarks/eval_<data>_<id>/`, com:
@@ -202,13 +214,13 @@ quando não medida, a taxa aparece como `n/a`.
 Para comparar todas as execuções ou regenerar relatórios/gráficos:
 
 ```bash
-python benchmark.py saida/qwen35-4b-medpt/benchmarks --plots
-python benchmark_plots.py saida/qwen35-4b-medpt/benchmarks
+python -m llm_ada.benchmark.benchmark saida/qwen35-4b-medpt/benchmarks --plots
+python -m llm_ada.benchmark.benchmark_plots saida/qwen35-4b-medpt/benchmarks
 ```
 
 Os comandos procuram JSONs recursivamente e identificam cada execução pelo caminho
 relativo. `benchmark.py` também aceita um caminho opcional para o relatório:
-`python benchmark.py DIRETORIO resultado.txt`.
+`python -m llm_ada.benchmark.benchmark DIRETORIO resultado.txt`.
 Matplotlib está em `requirements.txt`; sem ele, a execução continua salvando JSON
 e texto, e os gráficos podem ser gerados depois.
 

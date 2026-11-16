@@ -4,13 +4,13 @@ import json
 from pathlib import Path
 import secrets
 
-from benchmark import benchmark_run, instrument_trainer
+from llm_ada.benchmark.benchmark import benchmark_run, instrument_trainer
 
 
 # Distribuição Unsloth da versão pós-treinada para seguir instruções.
 MODEL_ID = "unsloth/Qwen3.5-4B"
-DATASET_PATH = Path(__file__).resolve().parent / "dataset" / "dataset.xlsx"
-OUTPUT_DIR = Path(__file__).resolve().parent / "saida" / "qwen35-4b-medpt"
+DATASET_PATH = Path(__file__).resolve().parents[2] / "dataset" / "dataset.xlsx"
+OUTPUT_DIR = Path(__file__).resolve().parents[2] / "saida" / "qwen35-4b-medpt"
 EVAL_RATIO = 0.10  # Todo o dataset válido: 90% treino e 10% avaliação.
 PREVIEW_COUNT = 3
 MAX_LENGTH = 768
@@ -20,7 +20,7 @@ SEED = None  # None sorteia a cada execução; use um inteiro para repetir o see
 def run_training(bench) -> None:
     with bench.phase("runtime_imports"):
         # Importa qwen_core primeiro para aplicar os patches do Unsloth.
-        from qwen_core import (
+        from llm_ada.modelo.qwen_core import (
             FastLanguageModel,
             generate_previews,
             load_model,
@@ -28,7 +28,7 @@ def run_training(bench) -> None:
         from transformers import set_seed
         from trl import SFTConfig, SFTTrainer
 
-        from data_clean import format_dataset, load_data
+        from llm_ada.dados.data_clean import format_dataset, load_data
 
     bench.metadata.update(model_id=MODEL_ID, max_length=MAX_LENGTH, step_unit="training microbatch")
     seed = secrets.randbelow(2**32) if SEED is None else SEED

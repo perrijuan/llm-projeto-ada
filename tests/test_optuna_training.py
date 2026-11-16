@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 
-SCRIPT = Path(__file__).resolve().parents[1] / "optuna.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "llm_ada" / "hpo" / "optuna.py"
 spec = importlib.util.spec_from_file_location("ada_hpo_entry", SCRIPT)
 hpo = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hpo)

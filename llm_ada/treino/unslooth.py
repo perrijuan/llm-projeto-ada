@@ -1,6 +1,6 @@
 """Entrada alternativa; o pacote oficial se chama 'unsloth'."""
 
-from train import main
+from llm_ada.treino.train import main
 
 
 if __name__ == "__main__":

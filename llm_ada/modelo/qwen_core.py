@@ -5,7 +5,7 @@ from unsloth import FastLanguageModel, is_bfloat16_supported
 
 import torch
 
-from data_clean import make_messages
+from llm_ada.dados.data_clean import make_messages
 
 
 def _ensure_generation_architecture(model) -> None:

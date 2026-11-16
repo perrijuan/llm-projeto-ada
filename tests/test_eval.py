@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from eval import generate_responses, load_remaining_examples
+from llm_ada.avaliacao.eval import generate_responses, load_remaining_examples
 
 
 class Examples(list):
@@ -34,7 +34,7 @@ class EvaluationSelectionTests(unittest.TestCase):
         (self.model_dir / "comparisons.json").write_text(
             json.dumps(self.comparisons), encoding="utf-8"
         )
-        with patch("eval.load_data", return_value=("treino", self.examples)) as load:
+        with patch("llm_ada.avaliacao.eval.load_data", return_value=("treino", self.examples)) as load:
             result = load_remaining_examples(Path("dataset.xlsx"), self.model_dir, 0.1)
         load.assert_called_once_with(Path("dataset.xlsx"), 0.1, 42)
         return result

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import run_experiments
+import llm_ada.hpo.run_experiments as run_experiments
 
 hpo = run_experiments.load_hpo()
 try:
@@ -26,7 +26,7 @@ class ExperimentTests(unittest.TestCase):
         dataset = Path(directory.name) / 'dataset.xlsx'
         dataset.write_bytes(b'synthetic dataset fingerprint for orchestration test')
         self.enterContext(patch.object(hpo, 'DATASET_PATH', dataset))
-        self.enterContext(patch('run_experiments.load_hpo', return_value=hpo))
+        self.enterContext(patch('llm_ada.hpo.run_experiments.load_hpo', return_value=hpo))
 
     def test_total_budget_resume_failures_and_best_completed_trial(self):
         with TemporaryDirectory() as directory:
@@ -44,7 +44,7 @@ class ExperimentTests(unittest.TestCase):
                 hpo.write_json(Path(config['output_dir']) / 'result.json', {'final_eval_loss': scores[number]})
                 return SimpleNamespace(returncode=0)
             argv = ['--experiments', '3', '--output-dir', str(root), '--study-name', 'bounded']
-            with patch('run_experiments.load_hpo', return_value=hpo), \
+            with patch('llm_ada.hpo.run_experiments.load_hpo', return_value=hpo), \
                  patch.object(hpo.subprocess, 'run', side_effect=worker):
                 run_experiments.main(argv)
                 self.assertEqual(attempts, [0, 1, 2])
@@ -79,7 +79,7 @@ class ExperimentTests(unittest.TestCase):
                 calls.append(config)
                 hpo.write_json(Path(config['output_dir']) / 'result.json', {'final_eval_loss': 1.0})
                 return SimpleNamespace(returncode=0)
-            with patch('run_experiments.load_hpo', return_value=hpo), \
+            with patch('llm_ada.hpo.run_experiments.load_hpo', return_value=hpo), \
                  patch.object(hpo.subprocess, 'run', side_effect=worker):
                 run_experiments.main(['--experiments', '1', '--study-name', 'queued', '--output-dir', str(root)])
             self.assertEqual(len(calls), 1)
@@ -88,7 +88,7 @@ class ExperimentTests(unittest.TestCase):
     def test_all_failures_have_no_best_trial_and_stop_at_budget(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            with patch('run_experiments.load_hpo', return_value=hpo), \
+            with patch('llm_ada.hpo.run_experiments.load_hpo', return_value=hpo), \
                  patch.object(hpo.subprocess, 'run', return_value=SimpleNamespace(returncode=1)) as worker:
                 with self.assertRaises(SystemExit) as error:
                     run_experiments.main(['--experiments', '2', '--study-name', 'failed', '--output-dir', str(root)])
@@ -105,7 +105,7 @@ class ExperimentCliTests(unittest.TestCase):
         dataset = Path(directory.name) / 'dataset.xlsx'
         dataset.write_bytes(b'synthetic dataset fingerprint for orchestration test')
         self.enterContext(patch.object(hpo, 'DATASET_PATH', dataset))
-        self.enterContext(patch('run_experiments.load_hpo', return_value=hpo))
+        self.enterContext(patch('llm_ada.hpo.run_experiments.load_hpo', return_value=hpo))
 
     def test_invalid_budget(self):
         for argv in (['--experiments', '0'], ['--experiments', '-1']):

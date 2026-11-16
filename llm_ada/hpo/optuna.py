@@ -1,6 +1,6 @@
 """Busca de hiperparâmetros QLoRA com Optuna e rastreamento no MLflow.
 
-Uso: python optuna.py --dry-run; python optuna.py --n-trials 12
+Uso: python -m llm_ada.hpo.optuna --dry-run; python -m llm_ada.hpo.optuna --n-trials 12
 Cada trial roda em um processo separado, começando do mesmo modelo base.
 """
 
@@ -16,10 +16,10 @@ import subprocess
 import sys
 import time
 
-from train import DATASET_PATH, EVAL_RATIO, MAX_LENGTH, MODEL_ID
-from mlflow_tracking import configure_tracking, trial_run, log_trial_setup, log_trial_results
+from llm_ada.treino.train import DATASET_PATH, EVAL_RATIO, MAX_LENGTH, MODEL_ID
+from llm_ada.hpo.mlflow_tracking import configure_tracking, trial_run, log_trial_setup, log_trial_results
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[2]  # raiz do repositório
 DEFAULT_OUTPUT = ROOT / "saida" / "hpo"
 SEARCH_SPACE = {
     "num_train_epochs": [1, 2, 3,4,5],
@@ -37,7 +37,7 @@ def import_optuna():
     """Evita que este arquivo optuna.py esconda o pacote instalado de mesmo nome."""
     previous = sys.path[:]
     try:
-        sys.path[:] = [p for p in previous if Path(p or os.getcwd()).resolve() != ROOT]
+        sys.path[:] = [p for p in previous if Path(p or os.getcwd()).resolve() != Path(__file__).resolve().parent]
         package = importlib.import_module("optuna")
     finally:
         sys.path[:] = previous
@@ -64,7 +64,8 @@ def suggest_params(trial, tune_logging=False, extended=False):
 
 def experiment_spec(seed, tune_logging, extended):
     # A assinatura impede misturar dados, código ou espaços diferentes ao retomar um estudo.
-    paths = [DATASET_PATH, ROOT / "train.py", ROOT / "data_clean.py", ROOT / "qwen_core.py", ROOT / "mlflow_tracking.py", Path(__file__)]
+    pkg = ROOT / "llm_ada"
+    paths = [DATASET_PATH, pkg / "treino" / "train.py", pkg / "dados" / "data_clean.py", pkg / "modelo" / "qwen_core.py", pkg / "hpo" / "mlflow_tracking.py", Path(__file__)]
     fingerprints = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     return {
         "schema_version": 1, "model_id": MODEL_ID, "max_length": MAX_LENGTH,
@@ -88,11 +89,11 @@ def training_kwargs(params, output_dir, seed):
 def run_worker(config_path):
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
     # Unsloth deve ser importado antes de torch/transformers/peft/trl.
-    from qwen_core import load_model
+    from llm_ada.modelo.qwen_core import load_model
     import torch
     from transformers import set_seed
     from trl import SFTConfig, SFTTrainer
-    from data_clean import load_data, format_dataset
+    from llm_ada.dados.data_clean import load_data, format_dataset
 
     output = Path(config["output_dir"])
     seed = config["seed"]
@@ -240,7 +241,7 @@ def main(argv=None):
                 config_path = trial_dir / "trial_config.json"
                 write_json(config_path, config)
                 with (trial_dir / "worker.log").open("w", encoding="utf-8") as log:
-                    result = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--worker", str(config_path)],
+                    result = subprocess.run([sys.executable, "-m", "llm_ada.hpo.optuna", "--worker", str(config_path)],
                                             cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=False)
                 mlflow.log_artifact(str(trial_dir / "worker.log"))
                 if result.returncode:

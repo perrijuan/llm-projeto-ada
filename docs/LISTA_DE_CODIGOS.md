@@ -34,19 +34,19 @@ PS C:\Users\Professor\Desktop\perri\teste pos decisão do modelo dia 27_10\llm_a
 
 ```bash
 # 1. Treinar: registra tempos reais automaticamente.
-.venv/bin/python train.py
+.venv/bin/python -m llm_ada.treino.train
 
 # 2. Conferir quais perguntas serão usadas, sem inferência.
-.venv/bin/python eval.py --dry-run
+.venv/bin/python -m llm_ada.avaliacao.eval --dry-run
 
 # 3. Gerar as respostas e medir as duas rodadas.
-.venv/bin/python eval.py
+.venv/bin/python -m llm_ada.avaliacao.eval
 
 # 4. Reunir os benchmarks já produzidos em relatório e gráficos.
-.venv/bin/python benchmark.py saida/qwen35-4b-medpt/benchmarks --plots
+.venv/bin/python -m llm_ada.benchmark.benchmark saida/qwen35-4b-medpt/benchmarks --plots
 
 # Alternativa: regenerar apenas os gráficos.
-.venv/bin/python benchmark_plots.py saida/qwen35-4b-medpt/benchmarks
+.venv/bin/python -m llm_ada.benchmark.benchmark_plots saida/qwen35-4b-medpt/benchmarks
 ```
 
 Cada execução medida cria uma pasta exclusiva em
@@ -64,10 +64,10 @@ aos kernels e pode acrescentar custo ao processo.
 
 ```bash
 # Mostrar o plano (requer o dataset local para calcular a assinatura).
-.venv/bin/python optuna.py --n-trials 20 --study-name qwen-mlflow-v2 --dry-run
+.venv/bin/python -m llm_ada.hpo.optuna --n-trials 20 --study-name qwen-mlflow-v2 --dry-run
 
 # Executar 20 novos trials, registrar no MLflow e selecionar o melhor.
-.venv/bin/python optuna.py --n-trials 20 --study-name qwen-mlflow-v2
+.venv/bin/python -m llm_ada.hpo.optuna --n-trials 20 --study-name qwen-mlflow-v2
 ```
 
 `--n-trials 20` adiciona 20 tentativas a cada chamada. O melhor trial concluído é

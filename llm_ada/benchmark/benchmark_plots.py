@@ -228,7 +228,7 @@ def save_pngs(runs: list[dict[str, Any]], assets: Path) -> dict[str, str]:
 
 def main() -> None:
     import argparse
-    from benchmark import load_runs
+    from llm_ada.benchmark.benchmark import load_runs
     parser = argparse.ArgumentParser(description='Create train/eval and generation benchmark PNGs (Agg).')
     parser.add_argument('bench_dir', type=Path)
     parser.add_argument('--output', type=Path)

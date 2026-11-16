@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 from types import SimpleNamespace
 
-from data_clean import (
+from llm_ada.dados.data_clean import (
     clean_text,
     format_example,
     load_data,
@@ -28,7 +28,7 @@ class DataPreparationTests(unittest.TestCase):
         dataset.train_test_split.return_value = {"train": "train split", "test": "eval split"}
         dataset_class = Mock()
         dataset_class.from_list.return_value = dataset
-        with patch("data_clean.read_examples", return_value=examples), patch.dict(
+        with patch("llm_ada.dados.data_clean.read_examples", return_value=examples), patch.dict(
             "sys.modules", {"datasets": SimpleNamespace(Dataset=dataset_class)}
         ):
             result = load_data("dataset.xlsx", eval_ratio=0.10, seed=42)
