@@ -174,7 +174,8 @@ após validar o treino na sua GPU, registre as versões instaladas.
 ## Busca de hiperparâmetros
 
 O novo `optuna.py` executa trials QLoRA independentes e registra parâmetros,
-curvas, métricas e adaptadores no MLflow. Veja [HPO.md](docs/HPO.md) para instalação,
+curvas, métricas e adaptadores no MLflow. Para usar a nota do LLM as a Judge como objetivo, veja
+[HPO_JUDGE.md](docs/HPO_JUDGE.md). Veja [HPO.md](docs/HPO.md) para instalação,
 espaços de busca, comandos, retomada e interpretação dos resultados.
 As dependências opcionais estão em `requirements-hpo.txt`.
 

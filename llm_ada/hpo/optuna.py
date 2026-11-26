@@ -128,29 +128,31 @@ def run_worker(config_path):
                           package_model=config["log_transformers_model"])
 
 
-def export_study(study, optuna, mlflow, output):
+def export_study(study, optuna, mlflow, output, objective="final_eval_loss", extra_attrs=()):
+    """objective nomeia trial.value; extra_attrs são user_attrs copiados para o CSV."""
     completed = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
     keys = sorted({key for trial in study.trials for key in trial.params})
     with (output / "trials.csv").open("w", encoding="utf-8-sig", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=["trial", "state", "final_eval_loss", "mlflow_run_id"] + keys)
+        writer = csv.DictWriter(stream, fieldnames=["trial", "state", objective, *extra_attrs, "mlflow_run_id"] + keys)
         writer.writeheader()
         for trial in study.trials:
             writer.writerow(dict(trial=trial.number, state=trial.state.name,
-                                 final_eval_loss=trial.value, mlflow_run_id=trial.user_attrs.get("mlflow_run_id"), **trial.params))
+                                 mlflow_run_id=trial.user_attrs.get("mlflow_run_id"), **trial.params,
+                                 **{objective: trial.value}, **{k: trial.user_attrs.get(k) for k in extra_attrs}))
     mlflow.log_artifact(str(output / "trials.csv"))
     if not completed:
         print("Nenhum trial concluído; confira worker.log em cada pasta.")
         return
     best = study.best_trial
     write_json(output / "best_params.json", {
-        "trial": best.number, "final_eval_loss": best.value,
+        "trial": best.number, objective: best.value,
         "params": best.params, "output_dir": best.user_attrs["output_dir"],
         "mlflow_run_id": best.user_attrs["mlflow_run_id"],
         "full_config": str(Path(best.user_attrs["output_dir"]) / "trial_config.json"),
     })
     mlflow.log_artifact(str(output / "best_params.json"))
-    mlflow.log_metric("best_final_eval_loss", best.value)
-    print(f"Melhor trial: {best.number}; eval_loss final: {best.value}; parâmetros: {best.params}")
+    mlflow.log_metric(f"best_{objective}", best.value)
+    print(f"Melhor trial: {best.number}; {objective}: {best.value}; parâmetros: {best.params}")
     if len(completed) < 2:
         return
     try:

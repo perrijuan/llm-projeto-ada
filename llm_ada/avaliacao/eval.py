@@ -7,8 +7,8 @@ import gc
 import json
 from pathlib import Path
 from bert_score import BERTScorer # <-- NOVO IMPORT
-import ollama  # <-- NOVO IMPORT
 
+from llm_ada.avaliacao.llm_judge import LLMJudge, MODELO_JUIZ
 from llm_ada.benchmark.benchmark import benchmark_run
 from llm_ada.dados.data_clean import load_data
 from llm_ada.treino.train import DATASET_PATH, EVAL_RATIO, MAX_LENGTH, OUTPUT_DIR
@@ -31,55 +31,7 @@ class BertScore:
         p, r, f1 = self.scorer.score([prediction], [reference])
         return {'bert_p': p.item(), 'bert_r': r.item(), 'bert_f1': f1.item()}
 
-class LLMJudge:
-    nome = 'llm_as_a_judge'
-    escopo = 'pergunta'
-
-    def __init__(self, model_name='atla/selene-mini'):
-        self.model_name = model_name
-
-    def avaliar_pergunta(self, row):
-        question = row.get('question', '')
-        reference = row.get('reference', '')
-        prediction = row.get('prediction', '')
-
-        if not prediction.strip() or not reference.strip():
-            return {'llm_score': 0, 'llm_justificativa': 'Resposta ou referência vazia.'}
-
-        prompt = f"""Você é um juiz avaliando respostas médicas.
-Sua tarefa é avaliar a resposta candidata comparando-a com a resposta de referência para a pergunta dada.
-
-[Critérios de Pontuação]
-Escala de 0 a 10:
-- 0: Contradição ou erro essencial.
-- 5: Resposta parcialmente correta com omissões relevantes.
-- 10: Equivalência nos fatos essenciais.
-Você pode usar valores intermediários na escala se necessário.
-
-[Entradas]
-Pergunta: {question}
-Resposta de Referência: {reference}
-Resposta Candidata: {prediction}
-
-[Formato de Saída Obrigatório]
-Devolva APENAS um objeto JSON válido com as seguintes chaves:
-"nota": (número inteiro de 0 a 10)
-"justificativa": (texto explicando a nota e apontando os trechos que sustentam o julgamento)
-"""
-        try:
-            # O parâmetro format='json' força a Selene a retornar a estrutura correta
-            response = ollama.chat(model=self.model_name, messages=[
-                {'role': 'system', 'content': 'Você é um avaliador rigoroso que retorna estritamente JSON válido.'},
-                {'role': 'user', 'content': prompt}
-            ], format='json')
-
-            resultado = json.loads(response['message']['content'])
-            return {
-                'llm_score': int(resultado.get('nota', 0)),
-                'llm_justificativa': resultado.get('justificativa', 'Sem justificativa gerada.')
-            }
-        except Exception as e:
-            return {'llm_score': 0, 'llm_justificativa': f'Erro na chamada do Ollama: {str(e)}'}
+# LLMJudge agora vive em llm_judge.py (mesmo prompt), compartilhado com o HPO.
 
 
 # === CONFIGURAÇÕES GERAIS ===
@@ -89,7 +41,6 @@ CSV_PATH = OUTPUT_DIR / "eval_comparisons.csv"
 BASE_PATH = OUTPUT_DIR / "eval_base_predictions.jsonl"
 EVAL_QUESTION_LIMIT = 300  
 MAX_NEW_TOKENS = 160  
-MODELO_JUIZ = "atla/selene-mini" 
 
 # Atualizando as colunas do CSV para incluir as justificativas do LLM Judge
 FIELDS = [

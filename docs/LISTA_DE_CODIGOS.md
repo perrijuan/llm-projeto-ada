@@ -112,6 +112,7 @@ privado; os testes de orquestração usam uma assinatura sintética de dados.
 - `README.md`: instalação e fluxo do projeto.
 - `GITHUB.md`: uso desta cópia para Git.
 - `HPO.md`: espaço de busca, parâmetros e interpretação dos trials.
+- `HPO_JUDGE.md`: estudo Optuna com a nota do LLM as a Judge como objetivo (`optuna_judge.py`).
 - `MLFLOW_GUIDE.md`: funcionamento e simplificação do MLflow.
 - `RUN_EXPERIMENTS.md`: wrapper opcional de limite total.
 - `requirements.txt` e `requirements-hpo.txt`: dependências.
