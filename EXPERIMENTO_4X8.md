@@ -80,3 +80,32 @@ mlflow ui --backend-store-uri sqlite:///saida/exp4x8/mlflow.db
   o trial aparece como `FAIL`, e o motivo fica no `worker.log` da tentativa. Nesse
   caso, reduza o rank do LoRA ou o `MAX_LENGTH`. Como isso muda o código, use outro
   nome de estudo.
+
+## Fine-tuning isolado do 9B (`finetune_9b.py`)
+
+A busca do Optuna leva cerca de 7 horas. Para ter logo um 9B treinado e avaliável,
+o `finetune_9b.py` faz **um único fine-tuning**, fora do Optuna. Por padrão, usa a
+melhor configuração do Experimento 6: 2 épocas, learning rate 2,5e-4, aquecimento
+0,03, decaimento cosine e semente 42.
+
+```bash
+python finetune_9b.py --dry-run          # configuração + VRAM livre agora
+python finetune_9b.py                    # treina e grava em saida/qwen35-9b-medpt/
+python eval.py --modelo-dir saida/qwen35-9b-medpt   # BERTScore + LLM as a Judge no 9B
+```
+
+Ele grava os mesmos arquivos que o `train.py` grava para o 4B: adaptador,
+tokenizer, `seed.txt`, métricas, `comparisons.json` e `benchmarks/`. Por isso o
+`eval.py` funciona igual nos dois. Os hiperparâmetros usados ficam em
+`finetune_config.json`.
+
+**Rodando junto com o Optuna:** os dois processos dividem a mesma GPU. Antes de
+carregar o modelo, o script confere a VRAM livre e para com uma mensagem clara se
+houver menos de 12 GiB (`--min-free-vram`). Assim, ele não derruba a busca que
+está rodando. Numa placa de 16 GiB com uma tentativa do Optuna em andamento,
+provavelmente não haverá memória: nesse caso, use `--gpu 1` se houver uma segunda
+placa, ou rode o fine-tuning quando a busca terminar.
+
+O contrário também pode acontecer: se o fine-tuning começar num intervalo entre
+duas tentativas, a tentativa seguinte do Optuna pode ficar sem memória e terminar
+como `FAIL`.
