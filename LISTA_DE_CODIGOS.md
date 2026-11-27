@@ -112,6 +112,7 @@ privado; os testes de orquestração usam uma assinatura sintética de dados.
 - `README.md`: instalação e fluxo do projeto.
 - `GITHUB.md`: uso desta cópia para Git.
 - `HPO.md`: espaço de busca, parâmetros e interpretação dos trials.
+- `EXPERIMENTO_4X8.md` / `experimento_4x8.py`: mesma busca Optuna para o Qwen3.5 4B e o 9B, com comparação de qualidade e custo.
 - `MLFLOW_GUIDE.md`: funcionamento e simplificação do MLflow.
 - `RUN_EXPERIMENTS.md`: wrapper opcional de limite total.
 - `requirements.txt` e `requirements-hpo.txt`: dependências.

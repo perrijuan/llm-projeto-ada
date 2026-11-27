@@ -162,7 +162,8 @@ após validar o treino na sua GPU, registre as versões instaladas.
 ## Busca de hiperparâmetros
 
 O novo `optuna.py` executa trials QLoRA independentes e registra parâmetros,
-curvas, métricas e adaptadores no MLflow. Veja [HPO.md](HPO.md) para instalação,
+curvas, métricas e adaptadores no MLflow. Para comparar o Qwen3.5 4B com o 9B na mesma
+busca, veja [EXPERIMENTO_4X8.md](EXPERIMENTO_4X8.md). Veja [HPO.md](HPO.md) para instalação,
 espaços de busca, comandos, retomada e interpretação dos resultados.
 As dependências opcionais estão em `requirements-hpo.txt`.
 
