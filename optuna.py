@@ -62,12 +62,12 @@ def suggest_params(trial, tune_logging=False, extended=False):
     return params
 
 
-def experiment_spec(seed, tune_logging, extended):
+def experiment_spec(seed, tune_logging, extended, model_id=MODEL_ID):
     # A assinatura impede misturar dados, código ou espaços diferentes ao retomar um estudo.
     paths = [DATASET_PATH, ROOT / "train.py", ROOT / "data_clean.py", ROOT / "qwen_core.py", ROOT / "mlflow_tracking.py", Path(__file__)]
     fingerprints = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     return {
-        "schema_version": 1, "model_id": MODEL_ID, "max_length": MAX_LENGTH,
+        "schema_version": 1, "model_id": model_id, "max_length": MAX_LENGTH,
         "eval_ratio": EVAL_RATIO, "seed": seed, "objective": "final_eval_loss",
         "search_space": SEARCH_SPACE, "tune_logging_steps": tune_logging,
         "extended": extended, "fingerprints": fingerprints,
@@ -101,7 +101,8 @@ def run_worker(config_path):
     with trial_run(config, len(train_data), len(eval_data)):
         started = time.perf_counter()
         torch.cuda.reset_peak_memory_stats() if torch.cuda.is_available() else None
-        model, tokenizer = load_model(MODEL_ID, MAX_LENGTH, seed)
+        # trial_config.json antigos não têm model_id: usam o modelo padrão.
+        model, tokenizer = load_model(config.get("model_id", MODEL_ID), MAX_LENGTH, seed)
         args = SFTConfig(**training_kwargs(config["params"], output, seed))
         trainer = SFTTrainer(
             model=model, processing_class=tokenizer, args=args,
@@ -175,6 +176,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--n-trials", type=int, default=12, help="Quantidade de novos trials nesta execução.")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--model-id", default=MODEL_ID, help=f"Modelo base do Hugging Face (padrão: {MODEL_ID}).")
     parser.add_argument("--study-name", default="qwen35-4b-hpo")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--tracking-uri", help="Padrão: SQLite local em output-dir/mlflow.db.")
@@ -195,7 +197,7 @@ def main(argv=None):
         parser.error("study-name deve conter apenas letras, números, hífen e sublinhado.")
     output = args.output_dir.resolve()
     study_output = output / args.study_name
-    spec = experiment_spec(args.seed, args.tune_logging_steps, args.extended)
+    spec = experiment_spec(args.seed, args.tune_logging_steps, args.extended, args.model_id)
     if args.dry_run:
         print(json.dumps(dict(study=spec, new_trials=args.n_trials, output_dir=str(study_output),
                               logging_steps="5/10/20" if args.tune_logging_steps else 5), ensure_ascii=False, indent=2))
@@ -233,8 +235,8 @@ def main(argv=None):
             with mlflow.start_run(run_name=f"trial_{trial.number:04d}", nested=True) as run:
                 trial.set_user_attr("mlflow_run_id", run.info.run_id)
                 trial.set_user_attr("output_dir", str(trial_dir))
-                mlflow.set_tags({"optuna_trial": trial.number, "optuna_study": args.study_name})
-                config = dict(params=params, seed=args.seed, output_dir=str(trial_dir),
+                mlflow.set_tags({"optuna_trial": trial.number, "optuna_study": args.study_name, "model_id": args.model_id})
+                config = dict(params=params, seed=args.seed, output_dir=str(trial_dir), model_id=args.model_id,
                               tracking_uri=tracking_uri, run_id=run.info.run_id,
                               log_transformers_model=args.log_transformers_model)
                 config_path = trial_dir / "trial_config.json"
