@@ -106,7 +106,7 @@
 \toprule
 \textbf{Ponto do fluxo} & \textbf{Comportamento em \api{optuna-judge}}\\
 \midrule
-\api{JudgeStudy} & No módulo \api{llm\_ada.hpo.optuna\_judge}, usa SQLite e TPE (cinco trials iniciais; baseline enfileirado). \api{ask()} propõe e \api{tell()} maximiza \api{llm\_judge\_mean}. A assinatura registra dados, código, opções e tamanho do painel.\\
+\api{JudgeStudy} & No módulo \api{llm\_ada.hpo.optuna\_judge}, usa SQLite e TPE com \api{n\_startup\_trials=5} e baseline enfileirado. \api{ask()} propõe e \api{tell()} maximiza \api{llm\_judge\_mean}. A assinatura registra dados, código, opções e tamanho do painel.\\
 \addlinespace
 \api{JudgeObjective.}\newline\api{evaluate} & Encadeia \api{TrainingStep} e \api{GenerationStep} (subprocessos) e \api{JudgeScorer.score}. Treina Qwen 3.5 4B/QLoRA, gera apenas com o adaptador, de modo guloso, até 160 tokens, nas últimas 40 perguntas de validação por padrão. Registra \api{final\_eval\_loss} como diagnóstico.\\
 \addlinespace
@@ -247,7 +247,7 @@ Na montagem de \api{JudgeStudy}, injete o pruner e o sampler sob configuração 
 \item \textbf{Separe os dados antes de buscar.} Na branch atual, o treino usa toda a validação para loss; o HPO julga as últimas 40 e o avaliador reserva as primeiras 303 posições incluindo prévias. Com menos de 343 perguntas de validação, o aviso não bloqueia sobreposição. Mesmo acima disso, não é teste inédito. Persista partições treino/validação do trainer, dev/HPO e teste cego, por grupos de origem/duplicidade. Para adaptador pronto, prefira teste novo.
 \item \textbf{Piloto, sem novo treino.} Julgue base, baseline do estudo e até seis adaptadores em 24 perguntas comuns, duas vezes: até \(8\times24\times2=384\) chamadas, antes de retries. Meça tempo por etapa, p50/p95 e falhas. Compare seleção por loss e por nota, sem descartar os demais só por loss.
 \item \textbf{Gate de custo e confiabilidade.} Fixe tetos de chamadas, horas de GPU e erros. Orce \(CNR\) chamadas para \(C\) candidatos, \(N\) perguntas e \(R\) repetições; some retries e base sem cache. Se juiz e humanos discordarem muito, calibre e versione de novo antes da busca.
-\item \textbf{Busca e promoção.} Compare TPE e aleatório com painel, baseline e orçamento iguais. \api{base.suggest\_params} varia 1--5 épocas, LR log de \(5\cdot10^{-5}\) a \(3\cdot10^{-4}\) e warmup (0, 0{,}03, 0{,}05 ou 0{,}10). O modo estendido acrescenta decay e scheduler. Não otimize juiz, número de perguntas ou logging para subir a nota. Pré-registre a avaliação dos finalistas com réplicas de seed (seção 11).
+\item \textbf{Busca e promoção.} Compare TPE e aleatório com painel, baseline e orçamento iguais. \api{base.suggest\_params} varia 1--5 épocas, LR log de \(5\cdot10^{-5}\) a \(3\cdot10^{-4}\) e warmup (0, 0{,}03, 0{,}05 ou 0{,}10). O modo estendido acrescenta decay e scheduler. Não otimize juiz, número de perguntas ou logging para subir a nota. Selecione os finalistas com réplicas de seed no tuning (seção 11).
 \item \textbf{Retomada e privacidade.} Preserve bancos e use novo nome quando mudar a assinatura. Cacheie por hashes de entrada, juiz e ID de repetição; não use cache nos testes de estabilidade. Mantenha julgamentos privados: JSONL e MLflow contêm perguntas, referências e justificativas.
 \end{enumerate}
 
@@ -306,7 +306,7 @@ Na montagem de \api{JudgeStudy}, injete o pruner e o sampler sob configuração 
 
 \subsection*{Três decisões diferentes, na prática}
 \begin{enumerate}
-\item \textbf{TPE escolhe a próxima configuração.} Pense em duas pilhas: fichas de tentativas boas e as demais. TPE procura ajustes mais característicos da pilha boa, sem eliminar a exploração. Se uma nota alta for acaso ou vier de um painel vazado, a ficha ensina a coisa errada. Fixe partições e juiz, use a mesma régua para TPE e aleatório e confirme finalistas com novas seeds e teste cego; importância de parâmetro é diagnóstico, não causalidade.
+\item \textbf{TPE escolhe a próxima configuração.} Pense em duas pilhas: fichas de tentativas boas e as demais. TPE procura ajustes mais característicos da pilha boa, sem eliminar a exploração. Se uma nota alta for acaso ou vier de um painel vazado, a ficha ensina a coisa errada. Use a mesma régua para TPE e aleatório, reavalie com novas seeds no tuning e estime o desempenho no teste cego. Importância de parâmetro é diagnóstico, não causalidade.
 \item \textbf{Poda decide se vale terminar.} Interromper no primeiro capítulo só faz sentido se ele prediz o livro. Teste prefixos comuns de perguntas e uma regra conservadora, depois de medir se preservam os bons candidatos. No pipeline atual, parar na etapa do juiz poupa chamadas, não o treino já pago. Sem esse teste, mantenha a poda desligada.
 \item \textbf{Pareto responde quando há dois objetivos.} Se A e B têm a mesma qualidade, mas A é mais rápido, B perde. Se A é mais rápido e B pontua melhor, ambos podem interessar; não force um campeão único. No 4B versus 9B, a loss é o objetivo existente, não uma nota semântica. Mesmo número de trials não iguala horas de GPU; declare se o orçamento é por tentativas ou tempo e compare as respostas em teste pareado.
 \end{enumerate}
@@ -317,9 +317,9 @@ Na montagem de \api{JudgeStudy}, injete o pruner e o sampler sob configuração 
 \chapterline{11}{MÉTRICAS PRÓPRIAS E VALIDAÇÃO}{Da busca à decisão final}
 \textbf{Antes de confiar na régua.} No \api{plano-estatistico.md} do Data Analyst, o piloto julga cerca de 50 respostas congeladas três vezes. O ICC (2,1) mede se o mesmo juiz repete o julgamento. Kappa ponderado quadrático mede se concorda com notas humanas cegas (50--100 respostas estratificadas), penalizando mais discordâncias grandes. Uma régua pode ser consistente e ainda estar enviesada. Calibre antes do estudo, não depois de ver o vencedor.
 
-\textbf{Com 12 trials, quantos são informados?} Com os 10 iniciais padrão do TPE, há no máximo 2 sugestões guiadas pelo histórico. O ADA configura \api{n\_startup\_trials=5}, não 10: com 12 tentativas e sem falhas, até 7 podem usar o histórico. Isso não prova ganho: pré-fixe o orçamento, compare com \api{RandomSampler} e registre trials completos/falhos. Aumentar trials não corrige um juiz instável; às vezes o orçamento vale mais em perguntas ou seeds.
+\textbf{Com 12 trials, quantos são informados?} O ADA usa \api{n\_startup\_trials=5}: num estudo novo, sem falhas, os cinco primeiros trials formam o histórico inicial (incluindo o baseline enfileirado) e os sete seguintes são guiados pelo TPE. Isso não prova ganho: fixe o orçamento, compare com \api{RandomSampler} em mais de uma seed de busca e registre trials completos e falhos. Mais trials não corrigem um juiz instável.
 
-\textbf{O melhor da busca é só um finalista.} Fixe antes a regra: por exemplo, congele os três melhores do dev, retreine cada candidato com três seeds (idealmente cinco no 4B versus 9B) e avalie todas as réplicas e os padrões nas mesmas perguntas cegas. Compare média dos deltas e IC95 com bootstrap pareado; para incluir incerteza do treino, reamostre seeds e perguntas, respeitando o pareamento no desenho. Reporte vitórias, empates e derrotas. Se o efeito for incerto, não declare ganho; olhe o custo. \api{best\_trial} não decide. O painel de teste só é aberto para esta comparação final pré-registrada, sem voltar a ajustar o modelo ou escolher novos finalistas.
+\textbf{Escolha no tuning; estime no teste.} Defina a regra antes: por exemplo, leve os três melhores do tuning a três seeds (idealmente cinco no 4B versus 9B), julgue as réplicas no mesmo split de tuning e escolha ali pelo desempenho replicado, segundo a regra de ganho e custo. \api{best\_trial} só indica um candidato. Congele as escolhas e abra o teste intocado apenas para estimar os deltas finais contra os padrões, sem reordenar, escolher ou ajustar candidatos. Informe IC95 e vitórias, empates e derrotas. No bootstrap, preserve as perguntas pareadas e, para incluir a variação de treino, reamostre também as seeds.
 
 \subsection*{Três exemplos de código verificados pelo ML Engineer}
 \begin{itemize}
@@ -330,5 +330,5 @@ Na montagem de \api{JudgeStudy}, injete o pruner e o sampler sob configuração 
 \item \refdoc{https://github.com/optuna/optuna-examples/blob/9450de9b8b042e396bb816fdbe7fb4b5227b3323/lightgbm/lightgbm_integration.py\#L23-L55}{Optuna oficial / LightGBM}: ajusta inclusive regularização L1/L2 e seleciona por ROC AUC de validação, não pela perda de treino. AUC é conhecida; o exemplo mostra que a métrica de seleção é definida à parte.
 \end{itemize}
 
-\textbf{Como transferir para o ADA.} Compare 4B e 9B, padrões e ajustados, com identidade oculta e mesmo painel. Julgue só dev durante a busca; no teste, publique cobertura, IC e latência sob hardware fixo. Os exemplos foram verificados nas fontes, não executados.
+\textbf{Como transferir para o ADA.} Compare os padrões com as configurações 4B e 9B escolhidas no tuning, com identidade oculta e mesmas perguntas. No teste, estime desempenho, cobertura, IC e latência em hardware fixo, sem fazer seleção. Os exemplos foram verificados nas fontes, não executados.
 \end{document}
