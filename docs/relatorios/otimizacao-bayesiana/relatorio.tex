@@ -25,7 +25,7 @@
 \fancyhf{}
 \fancyhead[L]{\sffamily\small PROJETO ADA}
 \fancyhead[R]{\sffamily\small CADERNO DE EXPERIMENTOS}
-\fancyfoot[L]{\sffamily\small Pesquisa aplicada \textbullet{} revisão \texttt{a06c78e}}
+\fancyfoot[L]{\sffamily\small Pesquisa aplicada \textbullet{} revisão \texttt{70f1636}}
 \fancyfoot[R]{\sffamily\small\thepage}
 \lstset{language=Python,basicstyle=\ttfamily\small,keywordstyle=\color{ocean},
   commentstyle=\color{amber},showstringspaces=false,columns=fullflexible,
@@ -82,7 +82,7 @@
 \chapterline{01}{RECOMENDAÇÃO}{Otimização bayesiana\par para LLM-as-judge}
 {\large Como melhorar as respostas do Qwen no projeto ADA sem confundir uma nota alta com uma resposta melhor.\par}
 \vspace{3mm}
-\callout{\textbf{Experimento recomendado.} Fixe a régua (Selene + rubrica + painel de validação). Compare os adaptadores já treinados neste painel, com a mesma configuração de geração. Depois, se as notas forem estáveis, abra um estudo Optuna/TPE que maximiza a nota do juiz. Não mude o estudo por perda já existente.}
+\callout{\textbf{Ponto de partida: a busca pela nota já existe.} Na branch \api{optuna-judge} (\api{70f1636}), \api{JudgeObjective} já treina, gera e julga; o Optuna/TPE maximiza \api{llm\_judge\_mean}. O próximo trabalho não é criar outro pipeline: é separar um teste realmente inédito e saber se a régua Selene distingue ganhos reais.}
 
 \subsection*{A ideia em um minuto, pelo método Feynman}
 \textbf{Explique sem jargão.} Imagine ajustar um forno com ingredientes caros. Depois de provar dois bolos, você não escolhe a próxima receita no escuro: testa onde espera melhorar ou onde ainda sabe pouco. Aqui, a receita são os parâmetros do Qwen, o custo é treinar, gerar e julgar, e a prova é a nota da resposta.
@@ -93,35 +93,33 @@
 
 \subsection*{Em que ordem investir}
 \begin{enumerate}
-\item \textbf{Hoje:} padronize o juiz e faça a análise dos adaptadores existentes contra base e padrão QLoRA. Isso pode apontar um ganho sem consumir outro treino.
-\item \textbf{Em seguida:} para um espaço pequeno de inferência, compare grade completa ou busca aleatória com TPE; para HPO misto com novos treinos, comece por TPE com baseline enfileirado.
-\item \textbf{Só se os dados pedirem:} teste GP no subespaço numérico, Pareto se qualidade e custo brigarem, ou DSPy se o objeto a otimizar passar a ser o prompt candidato.
+\item \textbf{Hoje:} congele as partições e audite Selene em respostas já salvas. Compare os adaptadores existentes com o modelo base e com o baseline do estudo, no mesmo painel.
+\item \textbf{Em seguida:} compare o TPE existente com busca aleatória sob o mesmo orçamento; use outro nome de estudo ao mudar o protocolo. Para poucos parâmetros de inferência, compare também uma grade.
+\item \textbf{Só se os dados pedirem:} teste GP num subespaço numérico, Pareto para um trade-off real de custo, ou DSPy se o objeto de busca passar a ser o prompt candidato.
 \end{enumerate}
 \vfill
-\textbf{Escopo.} Revisão estática do repositório privado em \api{a06c78e}; sem notas medidas, tempos medidos, execução de treino ou avaliação clínica. Números de orçamento são propostas, e os gráficos são sintéticos.
+\textbf{Escopo.} Código de \api{optuna-judge} em \api{70f1636}, contrastado com \api{main} em \api{a06c78e}, e mapa técnico da equipe, em especial as seções 4 e 6. Sem medições reais de qualidade, latência ou avaliação clínica; orçamentos são propostas e os gráficos são sintéticos.
 
 \clearpage
-\chapterline{02}{MAPA DO REPOSITÓRIO}{O que é medido hoje}
+\chapterline{02}{MAPA DO REPOSITÓRIO}{Como a branch do juiz já funciona}
 \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{.28\linewidth}Y@{}}
 \toprule
-\textbf{Ponto do fluxo} & \textbf{Comportamento observado no código}\\
+\textbf{Ponto do fluxo} & \textbf{Comportamento em \api{optuna-judge}}\\
 \midrule
-\api{data\_clean.py} / \api{train.py} & Lê pares não vazios do Excel local; separa treino e validação por seed, cerca de 10\% para validação. O treino padrão gera três prévias e persiste seed e comparações.\\
+\api{JudgeStudy} & No módulo \api{llm\_ada.hpo.optuna\_judge}, usa SQLite e TPE (cinco trials iniciais; baseline enfileirado). \api{ask()} propõe e \api{tell()} maximiza \api{llm\_judge\_mean}. A assinatura registra dados, código, opções e tamanho do painel.\\
 \addlinespace
-\api{qwen\_core.py} & Qwen 3.5 4B, pesos em 4 bits, BF16, LoRA com \(r=12\), \(\alpha=12\) e dropout 0 por padrão. A geração usa o template do modelo, só com a pergunta, sem \textit{thinking}, e é gulosa (\api{do\_sample=False}); o limite padrão é 160 tokens novos.\\
+\api{JudgeObjective.}\newline\api{evaluate} & Encadeia \api{TrainingStep} e \api{GenerationStep} (subprocessos) e \api{JudgeScorer.score}. Treina Qwen 3.5 4B/QLoRA, gera apenas com o adaptador, de modo guloso, até 160 tokens, nas últimas 40 perguntas de validação por padrão. Registra \api{final\_eval\_loss} como diagnóstico.\\
 \addlinespace
-\api{eval.py} & \api{load\_remaining\_examples} confere seed e correspondência das prévias e seleciona até \textbf{300} perguntas posteriores (o README/HPO e um teste ainda descrevem 10). \api{generate\_responses} gera primeiro a base, depois o adaptador, no mesmo conjunto. Persiste base em JSONL e pares em CSV e JSONL; não agrega uma nota de trial.\\
+\api{JudgeScorer} / \api{LLMJudge.nota} & Selene Mini (\api{atla/selene-mini}) via Ollama, temperatura 0 e seed 42; recebe pergunta, referência e candidata. A rubrica vai de 0 (erro essencial) a 10 (equivalência factual), com 5 para acerto parcial. Faz uma nota válida por item, tenta até três vezes em falhas e não as converte em zero no HPO.\\
 \addlinespace
-\api{LLMJudge.}\newline\api{avaliar\_pergunta} & Chama \api{ollama.chat} com \api{atla/selene-mini}, pergunta, referência, resposta candidata, rubrica fixa e \api{format='json'}. Espera inteiro 0--10 (0: erro essencial; 5: parcial; 10: equivalência factual) e justificativa. Guarda \api{llm\_score\_base} / \api{llm\_score\_qlora}; BERTScore em português é uma métrica separada.\\
+\api{JudgeResult} / \api{finish\_pending} & Agrega média, desvio entre notas, mínimo, tamanho e zeros; registra previsões, notas e justificativas em JSONL, resumo em JSON e MLflow. Descarrega Selene após pontuar. Retoma trials \api{RUNNING} com previsões prontas sem novo treino; não recupera automaticamente trials já \api{FAIL}.\\
 \addlinespace
-\api{optuna.py} / \api{run\_experiments.py} & Estudo sequencial persistido em SQLite, TPE com cinco trials iniciais, baseline enfileirado, \api{NopPruner}. Worker treina em subprocesso e salva adaptador, métricas e histórico; MLflow registra a execução. Objetivo e seleção atuais: \textbf{minimizar \api{final\_eval\_loss}}, não a nota de Selene.\\
+\api{avaliacao/eval.py} & Caminho avulso: compara base e adaptador, adiciona BERTScore, usa o mesmo prompt, mas chama \api{avaliar\_pergunta} sem as opções fixas do HPO e pode registrar falhas como zero. Mesmo com \api{--modelo}, exige seed e prévias que o worker não grava junto ao adaptador.\\
 \bottomrule
 \end{tabularx}
 
-\subsection*{Duas armadilhas antes de ligar os fluxos}
-\textbf{Zero não é sempre erro factual.} A classe usa zero para texto vazio, exceção e campo de nota ausente. Também executa \api{int(...)} sem validar tipo nem faixa: JSON válido não garante nota válida. O código não fixa explicitamente seed e temperatura do juiz. A magnitude do ruído e a taxa de falha precisam ser medidas, não presumidas.
-
-\textbf{O CLI de avaliação não aponta para o HPO.} \api{run\_evaluation} usa o \api{OUTPUT\_DIR} do treino padrão e depende de \api{comparisons.json} e \api{seed.txt} nessa pasta. O worker de HPO salva o seed no diretório do trial e o modelo em \api{trial\_NNNN/adapter}; não produz as prévias exigidas. Use um manifesto de exemplos e carregue o adaptador explicitamente em um avaliador separado.
+\subsection*{Escolha a branch pela pergunta do experimento}
+Na revisão examinada de \api{main}, o HPO minimiza \api{final\_eval\_loss} e o juiz fica na avaliação avulsa. Já em \api{optuna-judge}, ambos os objetivos existem em módulos separados. Para retomar a busca por nota, use \api{python -m llm\_ada.hpo.optuna\_judge} e confira \api{docs/HPO\_JUDGE.md} nessa branch. Não misture os contratos nem importe o avaliador avulso como objetivo.
 
 \clearpage
 \chapterline{03}{MEDIÇÃO}{Primeiro calibre o juiz}
@@ -129,18 +127,18 @@
 
 \subsection*{Separe três fontes de variação}
 \begin{enumerate}
-\item \textbf{Juiz.} Faça 2--3 repetições sobre respostas congeladas, com uma lista de seeds comum, se suportada. Teste temperatura baixa ou zero e audite reruns independentes. Fixe digest do modelo, versão do Ollama, rubrica, opções e esquema JSON. Seed não garante determinismo entre ambientes.
-\item \textbf{Pergunta.} Fixe IDs, referências e ordem; estratifique por tema ou dificuldade se possível. Audite duplicatas entre partições. Compare candidato e baseline nas mesmas perguntas.
-\item \textbf{Treino / geração.} Fixe a seed de treino e a geração gulosa no piloto. Retreine finalistas com outras seeds, sem mudar as partições. Repetir o juiz não mede variação entre treinos.
+\item \textbf{Juiz.} Repita 2--3 vezes a mesma resposta com temperatura 0 e seed 42, sem cache na auditoria. Fixe digest, versão, rubrica e opções. Se idêntico no ambiente alvo, uma avaliação basta na busca; não introduza ruído artificial só para repetir.
+\item \textbf{Perguntas.} Fixe IDs, referências e ordem. Compare candidato e baseline nas mesmas perguntas. Variar a pergunta mede outra fonte de variação; não mede instabilidade de Selene.
+\item \textbf{Treino / geração.} Mantenha seed e geração gulosa no piloto. Retreine finalistas com outras seeds, sem mudar os conjuntos. Repetir Selene não mede variação entre treinos.
 \end{enumerate}
 
 \subsection*{Uma estatística que dá para explicar}
 Para a pergunta \(i\), chame de \(s_{i,r}(x)\) a nota da repetição \(r\) na configuração \(x\). O objetivo é maximizar \(J(x)=\frac{1}{N}\sum_i \bar{s}_{i}(x)\), em que \(\bar{s}_i\) é a média das repetições válidas previstas para aquela pergunta. Registre separadamente a melhora pareada contra o padrão \(b\): \(\Delta=\frac{1}{N}\sum_i[\bar{s}_i(x)-\bar{s}_i(b)]\).
 
-Para um IC de 95\%, reamostre \textbf{perguntas pareadas} com reposição, preservando repetições e estratos. Não conte \(N\times R\) notas como perguntas independentes. Informe diferença, IC e falhas. Defina antes o ganho mínimo e a regra de empate. O IC da busca é exploratório; confirme no painel cego.
+Para um IC de 95\%, reamostre \textbf{perguntas pareadas}, preservando repetições e estratos. O desvio-padrão entre perguntas exportado hoje não é ruído do juiz nem erro padrão do ganho. Com 40 notas inteiras, um ponto em um item move a média em 0,025: conte empates, fixe um ganho mínimo e não desempate diferenças incertas pelo número de casas decimais. Confirme em teste cego.
 
 \subsection*{Valide significado, não apenas sintaxe}
-Separe nota válida de falha técnica: timeout, parse ou nota inválida exigem retry limitado e, se persistirem, trial falho. Candidata vazia pode valer zero; referência vazia é dado inválido. Não compare painéis incompletos. Use esquema JSON, valide inteiro estrito e justificativa e registre os estados.
+Preserve \api{LLMJudge.nota}: candidata vazia vale zero; erro persistente faz \api{FAIL} no loop normal. Endureça \api{\_julgar}: a faixa já é validada, mas \api{int(...)} aceita coerções; exija inteiro estrito, justificativa não vazia e referência válida. Registre falhas e retries, e não aceite painel incompleto.
 
 Em amostra cega e estratificada, obtenha duas avaliações humanas e adjudique divergências com um especialista. Meça erro absoluto, kappa ponderado e erros factuais graves por fatia. Teste viés por extensão, contradições e texto que tenta influenciar o juiz. BERTScore auxilia a triagem, não a validação factual. A nota não valida segurança clínica.
 
@@ -173,7 +171,7 @@ Em amostra cega e estratificada, obtenha duas avaliações humanas e adjudique d
 \toprule
 \textbf{Opção} & \textbf{Uso recomendado e limites}\\
 \midrule
-\api{TPESampler} & Comece aqui para épocas, taxa em escala log e categorias/condições de treino ou geração. Compare com aleatório no mesmo orçamento; dê tempo para os trials iniciais. Só experimente \api{multivariate=True} se houver dados para aprender interações, e \api{group=True} se a decomposição de espaços condicionais ajudar. A média replicada entra como escalar; a variância não é passada ao TPE.\\
+\api{TPESampler} & Mantenha o TPE que \api{JudgeStudy} já usa para épocas, taxa em escala log e categorias. Compare com \api{RandomSampler} no mesmo orçamento (inclusive trials iniciais). Experimente multivariado só se houver dados para aprender interações; \api{group=True} ajuda em certos espaços condicionais. A média entra como escalar; o TPE não recebe variância por trial.\\
 \addlinespace
 \api{GPSampler} & Segundo teste: poucos eixos numéricos e trials caros; requer SciPy e PyTorch. Use \api{deterministic\_objective=False} se houver ruído; o GP estima ruído, não recebe erro padrão por trial nesta API. A documentação estável descreve logEI e, nas versões que os suportam, aquisições restritas e multiobjetivo. Confira o pin real antes de usá-las.\\
 \addlinespace
@@ -184,11 +182,11 @@ Em amostra cega e estratificada, obtenha duas avaliações humanas e adjudique d
 \end{tabularx}
 
 \subsection*{Restrições, custo e interrupção}
-\textbf{Pareto:} maximize qualidade e minimize latência de inferência p95 (medida aquecida em hardware fixo), ou custo de treino se a decisão for sobre reprodutibilidade do treino. Não confunda custo do produto com custo de rodar o juiz. Se já há um teto de latência, use \api{constraints\_func} em sampler compatível: \(g(x)=\mathrm{p95}(x)-\mathrm{teto}\), viável se \(g\leq0\). A restrição observada após executar não impede gastar no trial; imponha limites operacionais previamente.
+\textbf{Pareto:} maximize qualidade e minimize p95 de inferência (aquecida, hardware fixo) ou tempo de trial (treino + geração + juiz), conforme a decisão. Em estudo novo, passe \api{directions=["maximize", "minimize"]} e faça \api{evaluate}/\api{finish\_pending} entregarem a mesma tupla ao \api{tell}. No exportador, troque \api{best\_trial} por \api{best\_trials}. Para um teto, use \api{constraints\_func}: \(g=\mathrm{p95}-\mathrm{teto}\leq0\). Imponha limites operacionais antes do trial.
 
-\textbf{Poda:} primeiro \api{NopPruner}; depois teste \api{MedianPruner} ou Hyperband em objetivo escalar, com prefixos cumulativos idênticos e mínimo de perguntas. O worker atual não emite notas intermediárias para o estudo; podar treino por perda exige demonstrar associação com nota, e checkpoints comparáveis. \api{trial.report} e \api{should\_prune} não suportam multiobjetivo; nesse caso, promova candidatos externamente ou deixe a poda desligada.
+\textbf{Poda:} hoje \api{ask/tell} não reporta notas intermediárias. Teste \api{MedianPruner} ou Hyperband só em objetivo escalar e após validar prefixos idênticos, mínimo de perguntas e baixa perda de bons candidatos. Em \api{JudgeScorer.score}, isso poupa julgamento, não treino. Podar treino requer checkpoints comparáveis e validar a associação da loss com a nota. \api{report}/\api{should\_prune} não suportam multiobjetivo.
 
-\textbf{Orquestração:} \api{study.optimize} basta em uma GPU. \api{study.ask()} / \api{tell()} separam proposta e worker externo; retorne estados finais inclusive em falha e reconcilie trials órfãos. SQLite e \texttt{optuna-dashboard} servem localmente; para escritores concorrentes use RDB suportado (p.ex. PostgreSQL), reserva de GPU e monitoramento de processos. MLflow conserva artefatos e telemetria; o storage do Optuna conserva decisões e estados do estudo.
+\textbf{Orquestração:} preserve \api{ask/tell} e a retomada de \api{RUNNING}; valide isso para cada novo estado. SQLite e \texttt{optuna-dashboard} servem localmente; para escritores concorrentes use RDB suportado (p.ex. PostgreSQL), reserva de GPU e monitoramento. MLflow conserva artefatos; o Optuna conserva decisões e estados.
 
 \clearpage
 \chapterline{06}{ALTERNATIVAS}{Quando trocar de ferramenta}
@@ -211,48 +209,50 @@ Em amostra cega e estratificada, obtenha duas avaliações humanas e adjudique d
 \end{tabularx}
 
 \clearpage
-\chapterline{07}{PROPOSTA DE INTEGRAÇÃO}{Um estudo novo, sem quebrar o atual}
-\textbf{Primeira fase:} leia \api{study.trials}, selecione adaptadores existentes e reordene pelo juiz no painel congelado. Inclua a base e o QLoRA padrão quando disponível e retenha alguns adaptadores fora do topo por perda para aprender se ela é uma boa triagem. Não compare somente o vencedor por perda. Cache a base e cada previsão se as entradas forem idênticas.
+\chapterline{07}{PROPOSTA DE INTEGRAÇÃO}{Melhorias no código que já existe}
+\textbf{1. Painel.} Em \api{GenerationStep.run\_in\_worker}, pare de escolher índices pelo fim da validação. Use os IDs ordenados de um manifesto dev/HPO e grave os IDs nas previsões. Dê ao worker de treino partições próprias, sem o teste cego. Registre hash do manifesto, digest de Selene, opções, repetições e sampler em \api{JudgeStudySettings.signature}. Bloqueie a sobreposição em vez de só alertar.
 
-\textbf{Segunda fase:} comece por \api{max\_new\_tokens} (p.ex. 96, 160, 256) ou pequenas variantes do prompt candidato com o adaptador fixo; se forem poucas combinações, faça grade. Temperatura do \emph{gerador} só faz sentido se for habilitada amostragem; não é uma variável hoje. Se o ganho justificar retreinar, reutilize \api{suggest\_params}: épocas 1--5, LR log de \(5\times10^{-5}\) a \(3\times10^{-4}\), warmup em \(\{0,.03,.05,.10\}\); amplie depois para decay, scheduler ou \(r,\alpha\) (estes exigem alterar \api{qwen\_core.load\_model}). Não varie \api{logging\_steps} como fator de qualidade.
+\textbf{2. Métrica.} Em \api{LLMJudge.\_julgar}, valide JSON e campos com rigor; mantenha \api{nota} com retries. No \api{JudgeScorer.score}, agregue a média das repetições por pergunta, e guarde estado, repetições e justificativas por ID. Compare ao base cacheado; não introduza outra etapa de treino. No escalar, \api{JudgeObjective.evaluate} ainda devolve \api{result.mean}.
 
-\textbf{Esboço do objetivo de treino (não executável sozinho).} \api{hpo} é o módulo retornado por \api{run\_experiments.load\_hpo()}; importação do pacote via \api{hpo.import\_optuna()} evita sombrear o pacote com \api{optuna.py} na raiz.
+\textbf{3. Poda opcional.} Esboço de dois pontos no código, não um módulo novo. Use apenas após o piloto. O caminho \api{finish\_pending} pode reavaliar o painel inteiro sem callback; registre essa diferença de custo.
 \begin{lstlisting}
-optuna = hpo.import_optuna()
-study = optuna.create_study(
-    study_name="ada-judge-v1", storage="sqlite:///ada-judge.db",
-    direction="maximize", load_if_exists=True,
-    sampler=optuna.samplers.TPESampler(seed=42, n_startup_trials=5),
-    pruner=optuna.pruners.NopPruner(),
-)
-if not study.trials:
-    study.enqueue_trial(dict(hpo.BASELINE))
+# JudgeObjective.evaluate: callback do JudgeScorer.score
+def report_prefix(question_count, prefix_mean):
+    trial.report(prefix_mean, step=question_count)
+    if trial.should_prune():
+        raise TrialPruned()
 
-def objective(trial):
-    params = hpo.suggest_params(trial)
-    adapter = run_hpo_worker(params, trial.number, train_seed)
-    predictions = predict_panel(adapter, dev_panel, max_tokens=160)
-    scores = judge_panel(predictions, dev_panel, judge_seeds)
-    trial.set_user_attr("adapter_dir", str(adapter))
-    return mean(mean(scores[row["id"]]) for row in dev_panel)
+result = self.scorer.score(trial_dir, on_prefix=report_prefix)
 
-study.optimize(objective, n_trials=new_trials, n_jobs=1,
-               catch=(hpo.TrialExecutionError, JudgeRunError))
+# JudgeStudy.run: ao redor da chamada existente a evaluate
+try:
+    value = self.objective.evaluate(trial)
+except TrialPruned:
+    self.study.tell(trial, state=self.optuna.trial.TrialState.PRUNED)
+except (base.TrialExecutionError, JudgeError):
+    self.study.tell(trial, state=self.optuna.trial.TrialState.FAIL)
+else:
+    self.study.tell(trial, value)
 \end{lstlisting}
-\textbf{Contratos a implementar:} \api{run\_hpo\_worker} grava \api{trial\_config.json} com a identificação do MLflow. Chama o worker de \api{optuna.py} e devolve o caminho do adaptador. \api{predict\_panel} faz geração com \api{qwen\_core.generate\_answer} e carrega em 4 bits como em \api{eval.py}. \api{judge\_panel} preserva rubrica e entradas de \api{LLMJudge}, valida a matriz de notas e retorna falhas explicitamente. \api{mean} é de \api{statistics}. Não use o exportador atual para selecionar por nota.
+Na montagem de \api{JudgeStudy}, injete o pruner e o sampler sob configuração versionada. O callback só roda em marcos comuns (p.ex. 24 e 40 itens, se validados); \api{TrialPruned} vem do Optuna. Preserve \api{descarregar()} no \api{finally} e mantenha as notas parciais separadas das válidas. Para Pareto, não ligue esse callback: registre tempos por etapa e versione a tupla também para retomada e exportação.
 
 \clearpage
 \chapterline{08}{PLANO OPERACIONAL}{Decisões para a primeira rodada}
 \begin{enumerate}
-\item \textbf{Pré-voo.} Confira dados, adaptadores, GPU e Ollama. Registre hashes dos dados, partições, modelo e prompt, mais versões. Reserve teste cego fora de treino e de toda seleção: a validação já usada por perda não é inédita. Para os adaptadores existentes, prefira dados novos. Teste falhas e orçamento com juiz simulado.
-\item \textbf{Piloto, sem novo treino.} Avalie base, QLoRA padrão e até seis adaptadores existentes em 24 perguntas com duas repetições: até \(8\times24\times2=384\) chamadas, antes de retries. Cronometre separadamente treino, geração e juiz; mantenha p50/p95 e falhas. Compare perda contra nota, p.ex. correlação de Spearman e cobertura dos melhores por perda; não descarte candidatos só por perda até validar a triagem.
+\item \textbf{Separe os dados antes de buscar.} Na branch atual, o treino usa toda a validação para loss; o HPO julga as últimas 40 e o avaliador reserva as primeiras 303 posições incluindo prévias. Com menos de 343 perguntas de validação, o aviso não bloqueia sobreposição. Mesmo acima disso, não é teste inédito. Persista partições treino/validação do trainer, dev/HPO e teste cego, por grupos de origem/duplicidade. Para adaptador pronto, prefira teste novo.
+\item \textbf{Piloto, sem novo treino.} Julgue base, baseline do estudo e até seis adaptadores em 24 perguntas comuns, duas vezes: até \(8\times24\times2=384\) chamadas, antes de retries. Meça tempo por etapa, p50/p95 e falhas. Compare seleção por loss e por nota, sem descartar os demais só por loss.
 \item \textbf{Gate de custo e confiabilidade.} Defina teto de chamadas, horas de GPU e erros tolerados antes da busca. Calcule \(\text{chamadas}=CNR\) para \(C\) candidatos, \(N\) perguntas e \(R\) repetições; some retries e baseline não cacheado. Multiplique pelo tempo médio medido e contabilize concorrência de GPU. Se houver alto desacordo humano/juiz, calibre primeiro e reinicie com outra versão de estudo.
-\item \textbf{Busca e promoção.} Compare TPE e aleatório com o mesmo painel, orçamento, baseline e regras de falha. Faça uma rodada de 10--20 trials por alternativa só se o custo permitir; poucos trials não demonstram vantagem geral. Promova poucos finalistas para painel de validação maior e mais seeds; depois avalie o escolhido uma vez no teste cego junto ao baseline.
-\item \textbf{Rastreabilidade.} Cacheie por hash de pergunta, referência, predição e configuração do juiz (inclua ID de repetição/seed). Preserve notas por item, justificativas e contagens de falhas em artefatos privados. Não misture objetivos ou versões em um estudo retomado; faça uma assinatura própria, além da assinatura atual de HPO.
+\item \textbf{Busca e promoção.} Compare TPE e aleatório com painel, baseline e orçamento iguais. \api{base.suggest\_params} varia 1--5 épocas, LR log de \(5\cdot10^{-5}\) a \(3\cdot10^{-4}\) e warmup (0, 0{,}03, 0{,}05 ou 0{,}10). O modo estendido acrescenta decay e scheduler. Não otimize juiz, número de perguntas ou logging para subir a nota. Reavalie finalistas em dev maior e outras seeds; teste o escolhido às cegas contra o baseline.
+\item \textbf{Retomada e privacidade.} Preserve bancos e use novo nome quando mudar a assinatura. Cacheie por hashes de entrada, juiz e ID de repetição; não use cache nos testes de estabilidade. Mantenha julgamentos privados: JSONL e MLflow contêm perguntas, referências e justificativas.
 \end{enumerate}
 
 \subsection*{Fontes para conferir as APIs e aprofundar}
 {\small
+\textbf{Repositório:}
+\refdoc{https://github.com/perrijuan/llm-projeto-ada/blob/70f1636/docs/HPO_JUDGE.md}{guia da branch do juiz}
+\textbullet{} \refdoc{https://github.com/perrijuan/llm-projeto-ada/blob/70f1636/llm_ada/hpo/optuna_judge.py}{pipeline}
+\textbullet{} \refdoc{https://github.com/perrijuan/llm-projeto-ada/blob/70f1636/llm_ada/avaliacao/llm_judge.py}{Selene/Ollama}.
+
 \textbf{Optuna:}
 \refdoc{https://optuna.readthedocs.io/en/stable/reference/samplers/index.html}{samplers}
 \textbullet{} \refdoc{https://optuna.readthedocs.io/en/stable/reference/generated/optuna.trial.Trial.html}{Trial e poda}
