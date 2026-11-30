@@ -140,7 +140,7 @@ Para a pergunta \(i\), chame de \(s_{i,r}(x)\) a nota da repetição \(r\) na co
 
 Para um IC de 95\%, reamostre \textbf{perguntas pareadas}, preservando repetições e estratos. O desvio-padrão entre perguntas exportado hoje não é ruído do juiz nem erro padrão do ganho. Com 40 notas inteiras, um ponto em um item move a média em 0,025: conte empates, fixe um ganho mínimo e não desempate diferenças incertas pelo número de casas decimais. Confirme em teste cego.
 
-\callout{\textbf{Planejamento, não resultado.} O Data Analyst estimou que ganhos abaixo de cerca de 0,7 ponto em 40 pares podem se confundir com o ruído. Não é corte universal nem medição de Selene. Para planejar, a diferença detectável aproximada é \(2{,}80s_\Delta/\sqrt{N}\) (5\% bilateral, 80\% de poder, perguntas independentes). Estime \(s_\Delta\) no piloto usando os deltas pareados.}
+\callout{\textbf{Planejamento, não resultado.} No plano do Data Analyst, 40 pares com desvio \(s_\Delta=1{,}5\) nos deltas dão diferença mínima detectável de cerca de 0,7 ponto. Isso não é corte universal nem medição de Selene. A aproximação é \(2{,}80s_\Delta/\sqrt{N}\) (5\% bilateral, 80\% de poder, perguntas independentes); estime \(s_\Delta\) no piloto.}
 
 \subsection*{Valide significado, não apenas sintaxe}
 Preserve \api{LLMJudge.nota}: candidata vazia vale zero; erro persistente faz \api{FAIL} no loop normal. Endureça \api{\_julgar}: a faixa já é validada, mas \api{int(...)} aceita coerções; exija inteiro estrito, justificativa não vazia e referência válida. Registre falhas e retries, e não aceite painel incompleto.
@@ -247,7 +247,7 @@ Na montagem de \api{JudgeStudy}, injete o pruner e o sampler sob configuração 
 \item \textbf{Separe os dados antes de buscar.} Na branch atual, o treino usa toda a validação para loss; o HPO julga as últimas 40 e o avaliador reserva as primeiras 303 posições incluindo prévias. Com menos de 343 perguntas de validação, o aviso não bloqueia sobreposição. Mesmo acima disso, não é teste inédito. Persista partições treino/validação do trainer, dev/HPO e teste cego, por grupos de origem/duplicidade. Para adaptador pronto, prefira teste novo.
 \item \textbf{Piloto, sem novo treino.} Julgue base, baseline do estudo e até seis adaptadores em 24 perguntas comuns, duas vezes: até \(8\times24\times2=384\) chamadas, antes de retries. Meça tempo por etapa, p50/p95 e falhas. Compare seleção por loss e por nota, sem descartar os demais só por loss.
 \item \textbf{Gate de custo e confiabilidade.} Fixe tetos de chamadas, horas de GPU e erros. Orce \(CNR\) chamadas para \(C\) candidatos, \(N\) perguntas e \(R\) repetições; some retries e base sem cache. Se juiz e humanos discordarem muito, calibre e versione de novo antes da busca.
-\item \textbf{Busca e promoção.} Compare TPE e aleatório com painel, baseline e orçamento iguais. \api{base.suggest\_params} varia 1--5 épocas, LR log de \(5\cdot10^{-5}\) a \(3\cdot10^{-4}\) e warmup (0, 0{,}03, 0{,}05 ou 0{,}10). O modo estendido acrescenta decay e scheduler. Não otimize juiz, número de perguntas ou logging para subir a nota. Reavalie finalistas em dev maior e outras seeds; teste o escolhido às cegas contra o baseline.
+\item \textbf{Busca e promoção.} Compare TPE e aleatório com painel, baseline e orçamento iguais. \api{base.suggest\_params} varia 1--5 épocas, LR log de \(5\cdot10^{-5}\) a \(3\cdot10^{-4}\) e warmup (0, 0{,}03, 0{,}05 ou 0{,}10). O modo estendido acrescenta decay e scheduler. Não otimize juiz, número de perguntas ou logging para subir a nota. Pré-registre a avaliação dos finalistas com réplicas de seed (seção 11).
 \item \textbf{Retomada e privacidade.} Preserve bancos e use novo nome quando mudar a assinatura. Cacheie por hashes de entrada, juiz e ID de repetição; não use cache nos testes de estabilidade. Mantenha julgamentos privados: JSONL e MLflow contêm perguntas, referências e justificativas.
 \end{enumerate}
 
@@ -297,4 +297,38 @@ Na montagem de \api{JudgeStudy}, injete o pruner e o sampler sob configuração 
 \textbullet{} \refdoc{https://docs.ollama.com/api/chat}{opções e telemetria de chat}
 \textbullet{} \refdoc{https://arxiv.org/abs/2306.05685}{Zheng et al.: vieses em LLM-as-judge}.
 }
+
+\clearpage
+\chapterline{10}{REGULARIZAÇÃO E OTIMIZAÇÃO}{O que o Optuna ajusta no treino}
+\textbf{Imagine um estudante treinando para uma prova.} A taxa de aprendizado é o tamanho das correções a cada exercício; o warmup começa com correções menores. O número de épocas diz quantas vezes o estudante revisa a lista. Já a regularização limita o quanto ele pode decorar: o \textit{weight decay} controla o crescimento dos pesos treináveis aos quais se aplica; o dropout omite sinais durante o treino; o rank LoRA controla a capacidade do adaptador e o alpha escala sua contribuição.
+
+\textbf{Do exemplo ao código.} O \texttt{adamw\_8bit} atualiza pesos dentro do treino. O Optuna, do lado de fora, escolhe configurações entre treinos: usa épocas, taxa de aprendizado e warmup como alavancas padrão; no modo estendido, também escolhe \textit{weight decay} e scheduler. Rank, alpha e dropout LoRA não são escolhidos pelo sampler hoje. Taxa, warmup e scheduler regulam a dinâmica de otimização; não são substitutos de regularização explícita ou de um teste inédito.
+
+\subsection*{Três decisões diferentes, na prática}
+\begin{enumerate}
+\item \textbf{TPE escolhe a próxima configuração.} Pense em duas pilhas: fichas de tentativas boas e as demais. TPE procura ajustes mais característicos da pilha boa, sem eliminar a exploração. Se uma nota alta for acaso ou vier de um painel vazado, a ficha ensina a coisa errada. Fixe partições e juiz, use a mesma régua para TPE e aleatório e confirme finalistas com novas seeds e teste cego; importância de parâmetro é diagnóstico, não causalidade.
+\item \textbf{Poda decide se vale terminar.} Interromper no primeiro capítulo só faz sentido se ele prediz o livro. Teste prefixos comuns de perguntas e uma regra conservadora, depois de medir se preservam os bons candidatos. No pipeline atual, parar na etapa do juiz poupa chamadas, não o treino já pago. Sem esse teste, mantenha a poda desligada.
+\item \textbf{Pareto responde quando há dois objetivos.} Se A e B têm a mesma qualidade, mas A é mais rápido, B perde. Se A é mais rápido e B pontua melhor, ambos podem interessar; não force um campeão único. No 4B versus 9B, a loss é o objetivo existente, não uma nota semântica. Mesmo número de trials não iguala horas de GPU; declare se o orçamento é por tentativas ou tempo e compare as respostas em teste pareado.
+\end{enumerate}
+
+\callout{\textbf{Auditoria técnica pendente (ML Engineer).} A revisão detalhada do 4B versus 9B, da integração Optuna e da regularização será incorporada quando chegar. Os exemplos verificados no GitHub e o plano estatístico já estão na seção 11; nenhum resultado real foi medido nesta revisão.}
+
+\clearpage
+\chapterline{11}{MÉTRICAS PRÓPRIAS E VALIDAÇÃO}{Da busca à decisão final}
+\textbf{Antes de confiar na régua.} No \api{plano-estatistico.md} do Data Analyst, o piloto julga cerca de 50 respostas congeladas três vezes. O ICC (2,1) mede se o mesmo juiz repete o julgamento. Kappa ponderado quadrático mede se concorda com notas humanas cegas (50--100 respostas estratificadas), penalizando mais discordâncias grandes. Uma régua pode ser consistente e ainda estar enviesada. Calibre antes do estudo, não depois de ver o vencedor.
+
+\textbf{Com 12 trials, quantos são informados?} Com os 10 iniciais padrão do TPE, há no máximo 2 sugestões guiadas pelo histórico. O ADA configura \api{n\_startup\_trials=5}, não 10: com 12 tentativas e sem falhas, até 7 podem usar o histórico. Isso não prova ganho: pré-fixe o orçamento, compare com \api{RandomSampler} e registre trials completos/falhos. Aumentar trials não corrige um juiz instável; às vezes o orçamento vale mais em perguntas ou seeds.
+
+\textbf{O melhor da busca é só um finalista.} Fixe antes a regra: por exemplo, congele os três melhores do dev, retreine cada candidato com três seeds (idealmente cinco no 4B versus 9B) e avalie todas as réplicas e os padrões nas mesmas perguntas cegas. Compare média dos deltas e IC95 com bootstrap pareado; para incluir incerteza do treino, reamostre seeds e perguntas, respeitando o pareamento no desenho. Reporte vitórias, empates e derrotas. Se o efeito for incerto, não declare ganho; olhe o custo. \api{best\_trial} não decide. O painel de teste só é aberto para esta comparação final pré-registrada, sem voltar a ajustar o modelo ou escolher novos finalistas.
+
+\subsection*{Três exemplos de código verificados pelo ML Engineer}
+\begin{itemize}
+\item \refdoc{https://github.com/Aratako/Task-Vector-Merge-Optimzier/blob/113b2ea3ec52ddeda1b21caf4af93e94815f2471/merge_task_vector_mt_bench.py\#L352-L389}{Aratako / MT-Bench}: gera respostas e maximiza a
+\refdoc{https://github.com/Aratako/Task-Vector-Merge-Optimzier/blob/113b2ea3ec52ddeda1b21caf4af93e94815f2471/merge_task_vector_mt_bench.py\#L50-L59}{média do juiz}; ali ajusta fusão de modelos, não fine-tuning. Reaproveite o contrato: gerar, julgar e devolver um escalar.
+\item \refdoc{https://github.com/NVIDIA/NeMo-Agent-Toolkit/blob/99340052a102a097c311519083a1fbdf95a3daf3/examples/notebooks/optimize_model_selection.ipynb}{NVIDIA NeMo Agent Toolkit}: \api{eval\_metrics} configura o juiz e \api{reps\_per\_param\_set} repete avaliações. Há um
+\refdoc{https://github.com/NVIDIA/NeMo-Agent-Toolkit/blob/99340052a102a097c311519083a1fbdf95a3daf3/docs/source/extend/custom-components/custom-evaluator.md\#L119-L155}{avaliador próprio}; o notebook não substitui teste independente.
+\item \refdoc{https://github.com/optuna/optuna-examples/blob/9450de9b8b042e396bb816fdbe7fb4b5227b3323/lightgbm/lightgbm_integration.py\#L23-L55}{Optuna oficial / LightGBM}: ajusta inclusive regularização L1/L2 e seleciona por ROC AUC de validação, não pela perda de treino. AUC é conhecida; o exemplo mostra que a métrica de seleção é definida à parte.
+\end{itemize}
+
+\textbf{Como transferir para o ADA.} Compare 4B e 9B, padrões e ajustados, com identidade oculta e mesmo painel. Julgue só dev durante a busca; no teste, publique cobertura, IC e latência sob hardware fixo. Os exemplos foram verificados nas fontes, não executados.
 \end{document}
