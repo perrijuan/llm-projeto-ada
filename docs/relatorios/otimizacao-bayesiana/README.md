@@ -8,4 +8,4 @@ Para recompilar a partir deste diretório, instale LuaLaTeX (pacote `texlive-lua
 latexmk -lualatex -halt-on-error -interaction=nonstopmode relatorio.tex
 ```
 
-O relatório usa gráficos sintéticos para explicar a busca. Não inclui dados da planilha, resultados executados ou código de produção.
+O ponto de partida é o estudo existente na branch [`optuna-judge` (70f1636)](https://github.com/perrijuan/llm-projeto-ada/tree/70f1636); a `main` é citada como contraste. O relatório usa gráficos sintéticos e não inclui dados da planilha, resultados de experimentos ou código de produção.
