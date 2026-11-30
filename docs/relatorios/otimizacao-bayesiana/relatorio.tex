@@ -311,7 +311,7 @@ Na montagem de \api{JudgeStudy}, injete o pruner e o sampler sob configuração 
 \item \textbf{Pareto responde quando há dois objetivos.} Se A e B têm a mesma qualidade, mas A é mais rápido, B perde. Se A é mais rápido e B pontua melhor, ambos podem interessar; não force um campeão único. No 4B versus 9B, a loss é o objetivo existente, não uma nota semântica. Mesmo número de trials não iguala horas de GPU; declare se o orçamento é por tentativas ou tempo e compare as respostas em teste pareado.
 \end{enumerate}
 
-\callout{\textbf{Auditoria técnica pendente (ML Engineer).} A revisão detalhada do 4B versus 9B, da integração Optuna e da regularização será incorporada quando chegar. Os exemplos verificados no GitHub e o plano estatístico já estão na seção 11; nenhum resultado real foi medido nesta revisão.}
+\callout{\textbf{Sim, o 4B × 9B afeta o projeto: muda custo e capacidade, não prova ganho de qualidade.} O 4×8 mede o quão bem cada modelo prevê o texto de referência, não se responde melhor a uma pergunta médica. Usa a mesma divisão e seed 42 por padrão, até 12 trials por modelo, TPE com \api{n\_startup\_trials=5} e minimiza \api{final\_eval\_loss}. Não usa o juiz. Mesmo rank LoRA não significa mesmo número de pesos treináveis, e 12 tentativas não igualam horas de GPU. Mantenha o 4B como referência até o 9B justificar seu custo (seção 12).}
 
 \clearpage
 \chapterline{11}{MÉTRICAS PRÓPRIAS E VALIDAÇÃO}{Da busca à decisão final}
@@ -331,4 +331,23 @@ Na montagem de \api{JudgeStudy}, injete o pruner e o sampler sob configuração 
 \end{itemize}
 
 \textbf{Como transferir para o ADA.} Compare os padrões com as configurações 4B e 9B escolhidas no tuning, com identidade oculta e mesmas perguntas. No teste, estime desempenho, cobertura, IC e latência em hardware fixo, sem fazer seleção. Os exemplos foram verificados nas fontes, não executados.
+
+\clearpage
+\chapterline{12}{AUDITORIA DO ML ENGINEER}{O que está correto e o que corrigir}
+\textbf{Veredito: a lógica está correta para a métrica declarada, mas a execução tem ressalvas.} O AdamW aplica o decay aos pesos sujeitos a ele; ele vale zero por padrão e só entra na busca no modo estendido. O LoRA limita o que é treinável (rank/alpha 12; dropout 0, portanto desligado). LR, warmup e scheduler ajustam o ritmo do treino. A \api{main} e o 4×8 minimizam a loss final; um estudo novo do juiz maximiza a nota via \api{ask/tell}. Avaliar por época não é poda nem recuperar o melhor checkpoint. Veja a \refdoc{https://github.com/perrijuan/llm-projeto-ada/blob/bots-teste/docs/auditoria-optuna.md}{auditoria do ML Engineer em \api{bots-teste}}.
+
+\begin{itemize}
+\item \textbf{Alta --- warmup pode impedir o treino.} O auditor reproduziu a rejeição de \api{warmup\_ratio} no Transformers 5.24.1, versão admitida pelo projeto. Sem treino não há nota para o TPE aprender. Fixe versões testadas ou valide a migração para \api{warmup\_steps} fracionário.
+\newline\api{requirements.txt:4--5}; \api{optuna.py:53--62,77--84}; \api{finetune\_9b.py:53--61}.
+\item \textbf{Alta --- a prova final pode repetir perguntas de tuning.} O HPO do juiz pega o fim da validação; o avaliador avulso pega o início. Com 342 itens houve 1 sobreposição; com 343, nenhuma nesse recorte. O código só avisa. Separe os dados por ID e grupo, bloqueie interseções e reserve o teste só para estimar o resultado. \api{optuna\_judge.py:36--40,78--84,128--142}; \api{eval.py:245--281}.
+\item \textbf{Alta --- o placar pode ficar invertido na retomada.} Em SQLite preexistente com mesmo nome, direção \api{MINIMIZE} e sem assinatura, a CLI gravou a assinatura do juiz mas manteve \api{MINIMIZE}. Nesse caso o estudo prefere notas baixas. Confira direção e assinatura antes de carregar ou escrever. \api{optuna\_judge.py:258--264,340--375}.
+\item \textbf{Média --- régua ruidosa.} Uma nota válida por pergunta e o desvio entre perguntas não medem estabilidade; o avaliador avulso pode até trocar falha por zero. Calibre e valide a nota antes de alimentar o TPE ou podar trials. \api{llm\_judge.py:13--36,59--94}; \api{optuna\_judge.py:149--189}.
+\item \textbf{Média --- continuar não é repetir.} SQLite retém resultados, não o estado do sorteio do sampler. O 4×8 também conta \api{WAITING} no teto. Registre versões e propostas; separe tentativas, filas e falhas. \api{optuna\_judge.py:61--75,258--264}; \api{experimento\_4x8.py:320--343}.
+\item \textbf{Média --- falhas não têm recuperação uniforme.} OOM do worker pode virar \api{FAIL}, não nota baixa; \api{--finish-pending} só recupera trials \api{RUNNING} com predições prontas, sem gravar seu desvio no trial. Limite a um controlador por GPU; padronize timeout, status e finalização antes de avaliar poda.
+\newline\api{optuna\_judge.py:91--108,176--189,266--338}; \api{llm\_judge.py:96--101}.
+\item \textbf{Média --- custo incompleto prejudica Pareto.} O 4×8 soma tempo de treino e conta a posição do melhor só entre trials concluídos. Mede pico alocado pelo PyTorch, não a VRAM total da placa. Conte falhas e separe etapas; exporte também decay e scheduler no modo estendido.
+\newline\api{experimento\_4x8.py:120--129,146--199,218--243}.
+\end{itemize}
+
+\textbf{Antes de trocar o 4B:} compare configurações e seeds iguais para isolar tamanho; para escolher quanto investir, compare sob teto de tempo/custo. Selecione no tuning e estime ganho e custo no teste intocado. A auditoria usou verificações locais e fixtures; não mediu qualidade, tempo nem VRAM reais dos modelos.
 \end{document}
