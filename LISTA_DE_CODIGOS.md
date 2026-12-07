@@ -9,6 +9,7 @@ fixtures dos testes foram adaptadas para distribuição sem o dataset privado.
 | Arquivo | Função |
 | --- | --- |
 | `train.py` | Treina QLoRA com Unsloth/SFTTrainer e mede as etapas automaticamente. |
+| `finetune_baseline.py` | Baseline QLoRA com hiperparâmetros padrão do `train.py`, `--dataset` e `--nome` (grava em `saida/<nome>/`). |
 | `eval.py` | Gera respostas do modelo base e do adaptador treinado, com benchmark. |
 | `benchmark.py` | Coleta tempos via contextos e gera relatórios dos JSONs existentes. |
 | `benchmark_plots.py` | Gera os gráficos PNG dos benchmarks sem interface gráfica. |
