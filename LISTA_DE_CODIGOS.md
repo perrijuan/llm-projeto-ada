@@ -10,6 +10,8 @@ fixtures dos testes foram adaptadas para distribuição sem o dataset privado.
 | --- | --- |
 | `train.py` | Treina QLoRA com Unsloth/SFTTrainer e mede as etapas automaticamente. |
 | `finetune_baseline.py` | Baseline QLoRA com hiperparâmetros padrão do `train.py`, `--dataset` e `--nome` (grava em `saida/<nome>/`). |
+| `hpo_frameworks.py` | Compara Random, TPE, GP e HEBO no mesmo orçamento: poda por `eval_loss`, maximiza ROUGE-L, avalia o melhor no teste separado e registra tudo no MLflow (`saida/<nome>/`). |
+| `metricas_texto.py` | ROUGE-1/2/L, Token-F1 e Exact Match sem dependências, com acentos preservados. |
 | `eval.py` | Gera respostas do modelo base e do adaptador treinado, com benchmark. |
 | `benchmark.py` | Coleta tempos via contextos e gera relatórios dos JSONs existentes. |
 | `benchmark_plots.py` | Gera os gráficos PNG dos benchmarks sem interface gráfica. |

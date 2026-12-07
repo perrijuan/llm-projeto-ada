@@ -3,3 +3,10 @@ optuna>=4.3,<6
 mlflow>=3,<4
 plotly>=5.24,<7
 scikit-learn>=1.5,<2
+
+# Comparação de otimizadores (hpo_frameworks.py). GPSampler usa torch + scipy.
+scipy>=1.11,<2
+optunahub>=0.2,<1
+# HEBO (opcional, só para --samplers hebo). No Python 3.12+ instale assim:
+#   pip install --no-deps --no-build-isolation hebo
+#   pip install pymoo disjoint_set gpytorch

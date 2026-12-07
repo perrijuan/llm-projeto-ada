@@ -1,0 +1,493 @@
+#!/usr/bin/env python3
+"""Compara otimizadores de hiperparâmetros no mesmo orçamento, com MLflow.
+
+Otimizadores (todos via Optuna, mesmo espaço de busca, mesmo split e mesmo pruner):
+  random  RandomSampler (linha de base da literatura)
+  tpe     TPESampler (o mesmo do optuna.py)
+  gp      GPSampler (otimização bayesiana com processo gaussiano)
+  hebo    HEBOSampler do OptunaHub (pip install optunahub hebo; ver requirements-hpo.txt)
+
+Métricas:
+  - eval_loss (entropia cruzada) a cada época: valor intermediário do pruner (ASHA).
+  - ROUGE-L F1 nas respostas geradas para uma amostra fixa da validação: objetivo
+    a maximizar. ROUGE-1, ROUGE-2, Token-F1 e Exact Match vão junto para o MLflow.
+  - Teste separado (fora do HPO): o melhor trial de cada otimizador é avaliado
+    nele no final, e é esse número que deve ir para o texto.
+
+Uso:
+    python hpo_frameworks.py --dataset dataset/novo.xlsx --nome cmp-multiclinsum --dry-run
+    python hpo_frameworks.py --dataset dataset/novo.xlsx --nome cmp-multiclinsum --n-trials 12
+    python hpo_frameworks.py --dataset dataset/novo.xlsx --nome cmp-multiclinsum --samplers random,tpe
+
+Tudo fica em saida/<nome>/ (optuna.db, mlflow.db, mlartifacts/, <otimizador>/trial_NNNN/,
+comparacao.csv/json/png). Rodar de novo com o mesmo --nome retoma os estudos.
+Visualizar: mlflow ui --backend-store-uri sqlite:///saida/<nome>/mlflow.db
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parent
+SAIDA = ROOT / "saida"
+NOME_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+SAMPLERS = ("random", "tpe", "gp", "hebo")
+PRUNERS = ("asha", "median", "none")
+
+
+def _load_project_optuna():
+    """Carrega o optuna.py do projeto pelo caminho (o nome colide com o pacote)."""
+    spec = importlib.util.spec_from_file_location("ada_optuna_projeto", ROOT / "optuna.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_projeto = _load_project_optuna()
+SEARCH_SPACE = _projeto.SEARCH_SPACE      # mesmo espaço do optuna.py
+BASELINE = _projeto.BASELINE              # primeiro trial de todo otimizador
+import_optuna = _projeto.import_optuna
+write_json = _projeto.write_json
+
+
+class TrialExecutionError(RuntimeError):
+    """Falha do processo de treino; registrada sem encerrar os demais trials."""
+
+
+# ---------------------------------------------------------------- dados
+
+def load_splits(dataset: Path, eval_ratio: float, test_ratio: float, split_seed: int):
+    """Treino/validação/teste fixos pela split_seed; o teste nunca entra no HPO."""
+    from datasets import Dataset
+    from data_clean import read_examples
+
+    examples = read_examples(dataset)
+    n = len(examples)
+    n_test, n_eval = max(1, round(n * test_ratio)), max(1, round(n * eval_ratio))
+    if n - n_test - n_eval < 1:
+        raise ValueError(f"Dataset pequeno demais ({n} pares) para treino, validação e teste.")
+    full = Dataset.from_list(examples)
+    first = full.train_test_split(test_size=n_test, seed=split_seed)
+    second = first["train"].train_test_split(test_size=n_eval, seed=split_seed)
+    return second["train"], second["test"], first["test"]
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# ---------------------------------------------------------------- otimizadores
+
+def distributions(optuna):
+    space = SEARCH_SPACE
+    return {
+        "num_train_epochs": optuna.distributions.CategoricalDistribution(space["num_train_epochs"]),
+        "learning_rate": optuna.distributions.FloatDistribution(**space["learning_rate"]),
+        "warmup_ratio": optuna.distributions.CategoricalDistribution(space["warmup_ratio"]),
+    }
+
+
+def make_sampler(name: str, optuna, seed: int, n_startup: int = 5):
+    if name == "random":
+        return optuna.samplers.RandomSampler(seed=seed)
+    if name == "tpe":
+        return optuna.samplers.TPESampler(seed=seed, n_startup_trials=n_startup)
+    if name == "gp":
+        return optuna.samplers.GPSampler(seed=seed, n_startup_trials=n_startup)
+    if name == "hebo":
+        try:
+            import optunahub
+            module = optunahub.load_module("samplers/hebo")
+            return module.HEBOSampler(distributions(optuna), seed=seed)
+        except ImportError as error:
+            raise ImportError("HEBO precisa de `pip install optunahub hebo` "
+                              "(no Python 3.12+: veja o comentário em requirements-hpo.txt).") from error
+    raise ValueError(f"Otimizador desconhecido: {name}")
+
+
+def make_pruner(name: str, optuna):
+    if name == "asha":
+        return optuna.pruners.SuccessiveHalvingPruner(min_resource=1, reduction_factor=3)
+    if name == "median":
+        return optuna.pruners.MedianPruner(n_startup_trials=3, n_warmup_steps=1)
+    return optuna.pruners.NopPruner()
+
+
+def suggest_params(trial) -> dict:
+    space = SEARCH_SPACE
+    return {
+        "num_train_epochs": trial.suggest_categorical("num_train_epochs", space["num_train_epochs"]),
+        "learning_rate": trial.suggest_float("learning_rate", **space["learning_rate"]),
+        "warmup_ratio": trial.suggest_categorical("warmup_ratio", space["warmup_ratio"]),
+        "logging_steps": 5, "weight_decay": 0.0, "lr_scheduler_type": "linear",
+    }
+
+
+def training_kwargs(params: dict, output_dir: Path, seed: int, max_length: int) -> dict:
+    return dict(
+        output_dir=str(output_dir), dataset_text_field="text", max_length=max_length,
+        per_device_train_batch_size=1, per_device_eval_batch_size=1, gradient_accumulation_steps=4,
+        **params, eval_strategy="epoch", save_strategy="no", optim="adamw_8bit",
+        bf16=True, fp16=False, packing=False, gradient_checkpointing=True,
+        report_to="mlflow", seed=seed, data_seed=seed, dataset_num_proc=1, disable_tqdm=False,
+    )
+
+
+# ---------------------------------------------------------------- geração e métricas
+
+def generate_and_score(model, tokenizer, examples, max_new_tokens: int, desc: str):
+    from tqdm.auto import tqdm
+    from qwen_core import FastLanguageModel, generate_answer
+    from metricas_texto import score_pairs
+
+    FastLanguageModel.for_inference(model)
+    model.eval()
+    rows = []
+    for example in tqdm(examples, desc=desc, unit="resposta"):
+        rows.append({"pergunta": example["Question"], "resposta_dataset": example["Answer"],
+                     "resposta_modelo": generate_answer(model, tokenizer, example["Question"], max_new_tokens)})
+    metrics = score_pairs([r["resposta_modelo"] for r in rows], [r["resposta_dataset"] for r in rows])
+    return metrics, rows
+
+
+# ---------------------------------------------------------------- workers (subprocesso por trial)
+
+def run_train_worker(config: dict) -> None:
+    from qwen_core import FastLanguageModel, load_model  # Unsloth antes de torch/transformers/trl
+    optuna = import_optuna()
+    import torch
+    from transformers import TrainerCallback, set_seed
+    from trl import SFTConfig, SFTTrainer
+    from data_clean import format_dataset
+    from mlflow_tracking import log_trial_results, log_trial_setup, trial_run
+
+    out, seed = Path(config["output_dir"]), config["seed"]
+    study = optuna.load_study(study_name=config["study_name"], storage=config["storage"],
+                              pruner=make_pruner(config["pruner"], optuna))
+    trial = optuna.trial.Trial(study, config["trial_id"])
+    set_seed(seed)
+    train_data, eval_data, _ = load_splits(Path(config["dataset"]), config["eval_ratio"],
+                                           config["test_ratio"], config["split_seed"])
+    rouge_examples = eval_data.select(range(min(config["rouge_samples"], len(eval_data))))
+
+    class PruneOnEvalLoss(TrainerCallback):
+        pruned_at = None
+
+        def on_evaluate(self, args, state, control, metrics=None, **kwargs):
+            loss = (metrics or {}).get("eval_loss")
+            if loss is None:
+                return
+            epoch = max(1, round(state.epoch or 0))
+            trial.report(-float(loss), epoch)  # estudo maximiza: menos loss = valor maior
+            if trial.should_prune():
+                self.pruned_at = epoch
+                control.should_training_stop = True
+
+    with trial_run(config, len(train_data), len(eval_data)):
+        import mlflow
+        started = time.perf_counter()
+        if torch.cuda.is_available():
+            torch.cuda.reset_peak_memory_stats()
+        model, tokenizer = load_model(config["model_id"], config["max_length"], seed)
+        FastLanguageModel.for_training(model)
+        args = SFTConfig(**training_kwargs(config["params"], out, seed, config["max_length"]))
+        pruning = PruneOnEvalLoss()
+        trainer = SFTTrainer(model=model, processing_class=tokenizer, args=args,
+                             train_dataset=format_dataset(train_data, tokenizer),
+                             eval_dataset=format_dataset(eval_data, tokenizer), callbacks=[pruning])
+        log_trial_setup(args, model)
+        result = trainer.train()
+        write_json(out / "history.json", trainer.state.log_history)
+        final_eval = next((r for r in reversed(trainer.state.log_history) if "eval_loss" in r), None)
+        if final_eval is None or not math.isfinite(float(final_eval["eval_loss"])):
+            raise ValueError("O treino não produziu eval_loss finita.")
+        metrics = {"final_eval_loss": float(final_eval["eval_loss"]),
+                   "training_wall_seconds": time.perf_counter() - started,
+                   "peak_vram_gib": torch.cuda.max_memory_allocated() / 1024**3 if torch.cuda.is_available() else 0.0}
+        if pruning.pruned_at is not None:
+            metrics["pruned_at_epoch"] = pruning.pruned_at
+            mlflow.log_metrics(metrics)
+            mlflow.set_tag("optuna_state", "PRUNED")
+            write_json(out / "result.json", metrics | {"pruned": True})
+            return
+        val_metrics, rows = generate_and_score(model, tokenizer, rouge_examples, config["max_new_tokens"], "ROUGE validação")
+        metrics.update({f"val_{k}": v for k, v in val_metrics.items()})
+        trainer.save_model(str(out / "adapter"))
+        tokenizer.save_pretrained(str(out / "adapter"))
+        trainer.save_metrics("train", result.metrics)
+        (out / "seed.txt").write_text(str(seed), encoding="utf-8")
+        write_json(out / "val_respostas.json", rows)
+        write_json(out / "result.json", metrics | {"pruned": False})
+        mlflow.log_artifact(str(out / "val_respostas.json"))
+        log_trial_results(metrics, out, trainer, tokenizer)
+
+
+def run_test_worker(config: dict) -> None:
+    from qwen_core import FastLanguageModel
+    import torch
+    from transformers import set_seed
+    import mlflow
+
+    set_seed(config["seed"])
+    _, _, test_data = load_splits(Path(config["dataset"]), config["eval_ratio"],
+                                  config["test_ratio"], config["split_seed"])
+    examples = test_data.select(range(min(config["test_samples"], len(test_data))))
+    model, tokenizer = FastLanguageModel.from_pretrained(
+        model_name=config["adapter_dir"], max_seq_length=config["max_length"], dtype=torch.bfloat16,
+        load_in_4bit=True, load_in_16bit=False, full_finetuning=False, text_only=True)
+    metrics, rows = generate_and_score(model, tokenizer, examples, config["max_new_tokens"], "ROUGE teste")
+    out = Path(config["output_dir"])
+    write_json(out / "teste_respostas.json", rows)
+    write_json(out / "teste_result.json", metrics)
+    mlflow.set_tracking_uri(config["tracking_uri"])
+    with mlflow.start_run(run_id=config["run_id"]):
+        mlflow.log_metrics({f"test_{k}": v for k, v in metrics.items()})
+        mlflow.log_artifact(str(out / "teste_respostas.json"))
+
+
+def spawn_worker(mode: str, config: dict, config_path: Path, log_path: Path) -> int:
+    write_json(config_path, config)
+    with log_path.open("w", encoding="utf-8") as log:
+        return subprocess.run([sys.executable, str(Path(__file__).resolve()), f"--{mode}-worker", str(config_path)],
+                              cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=False).returncode
+
+
+# ---------------------------------------------------------------- controlador
+
+def experiment_spec(args, dataset: Path) -> dict:
+    files = [ROOT / "data_clean.py", ROOT / "qwen_core.py", ROOT / "metricas_texto.py", Path(__file__)]
+    return {
+        "schema_version": 1, "dataset": str(dataset), "dataset_sha256": sha256(dataset),
+        "model_id": args.model_id, "max_length": args.max_length, "eval_ratio": args.eval_ratio,
+        "test_ratio": args.test_ratio, "split_seed": args.split_seed, "seed": args.seed,
+        "pruner": args.pruner, "rouge_samples": args.rouge_samples, "max_new_tokens": args.max_new_tokens,
+        "objective": "maximize val_rouge_l", "intermediate": "-eval_loss por época",
+        "search_space": SEARCH_SPACE, "code_sha256": {p.name: sha256(p) for p in files},
+    }
+
+
+def run_sampler(name, args, optuna, mlflow, output, storage, tracking_uri, common) -> dict:
+    study_name = f"{args.nome}-{name}"
+    study = optuna.create_study(study_name=study_name, storage=storage, direction="maximize",
+                                load_if_exists=True, sampler=make_sampler(name, optuna, args.seed),
+                                pruner=make_pruner(args.pruner, optuna))
+    if not study.trials:
+        study.enqueue_trial(BASELINE)
+    sampler_dir = output / name
+    sampler_dir.mkdir(exist_ok=True)
+    started = time.perf_counter()
+    with mlflow.start_run(run_name=name, nested=True) as sampler_run:
+        mlflow.set_tags({"otimizador": name, "comparacao": args.nome})
+
+        def objective(trial):
+            params = suggest_params(trial)
+            trial_dir = sampler_dir / f"trial_{trial.number:04d}"
+            trial_dir.mkdir(exist_ok=False)
+            with mlflow.start_run(run_name=f"{name}_trial_{trial.number:04d}", nested=True) as run:
+                trial.set_user_attr("mlflow_run_id", run.info.run_id)
+                trial.set_user_attr("output_dir", str(trial_dir))
+                mlflow.set_tags({"otimizador": name, "optuna_trial": trial.number, "model_id": args.model_id})
+                config = common | dict(params=params, output_dir=str(trial_dir), run_id=run.info.run_id,
+                                       study_name=study_name, trial_id=trial._trial_id)
+                code = spawn_worker("train", config, trial_dir / "trial_config.json", trial_dir / "worker.log")
+                mlflow.log_artifact(str(trial_dir / "worker.log"))
+                if code:
+                    raise TrialExecutionError(f"Trial {trial.number} falhou. Veja {trial_dir / 'worker.log'}")
+                result = json.loads((trial_dir / "result.json").read_text(encoding="utf-8"))
+                trial.set_user_attr("final_eval_loss", result["final_eval_loss"])
+                if result.get("pruned"):
+                    raise optuna.TrialPruned(f"Podado na época {result['pruned_at_epoch']}")
+                for key in ("val_rouge_1", "val_rouge_2", "val_token_f1", "val_exact_match"):
+                    trial.set_user_attr(key, result[key])
+                value = float(result["val_rouge_l"])
+                if not math.isfinite(value):
+                    raise TrialExecutionError("ROUGE-L não finita.")
+                return value
+
+        done = sum(t.state.is_finished() for t in study.trials)
+        remaining = max(0, args.n_trials - done)
+        study.optimize(objective, n_trials=remaining, n_jobs=1, catch=(TrialExecutionError,))
+        summary = summarize_study(name, study, optuna, time.perf_counter() - started)
+        write_trials_csv(study, sampler_dir / "trials.csv")
+        mlflow.log_artifact(str(sampler_dir / "trials.csv"))
+        if summary["best_trial"] is not None and not args.skip_test:
+            best = study.best_trial
+            test_dir = Path(best.user_attrs["output_dir"])
+            config = common | dict(adapter_dir=str(test_dir / "adapter"), output_dir=str(test_dir),
+                                   run_id=sampler_run.info.run_id)
+            code = spawn_worker("test", config, test_dir / "test_config.json", test_dir / "test_worker.log")
+            if code == 0:
+                summary.update({f"test_{k}": v for k, v in
+                                json.loads((test_dir / "teste_result.json").read_text(encoding="utf-8")).items()})
+            else:
+                print(f"Aviso: avaliação de teste de {name} falhou; veja {test_dir / 'test_worker.log'}")
+        mlflow.log_metrics({k: v for k, v in summary.items()
+                            if isinstance(v, (int, float)) and not isinstance(v, bool) and v is not None})
+    return summary
+
+
+def summarize_study(name, study, optuna, wall_seconds) -> dict:
+    states = optuna.trial.TrialState
+    complete = [t for t in study.trials if t.state == states.COMPLETE]
+    best = max(complete, key=lambda t: t.value) if complete else None
+    curve, running = [], -math.inf
+    for t in sorted(study.trials, key=lambda t: t.number):
+        if t.state == states.COMPLETE:
+            running = max(running, t.value)
+        curve.append(running if running > -math.inf else None)
+    return {
+        "otimizador": name, "trials": len(study.trials), "completos": len(complete),
+        "podados": sum(t.state == states.PRUNED for t in study.trials),
+        "falhos": sum(t.state == states.FAIL for t in study.trials),
+        "best_trial": best.number if best else None,
+        "best_val_rouge_l": best.value if best else None,
+        "best_final_eval_loss": best.user_attrs.get("final_eval_loss") if best else None,
+        "best_params": best.params if best else None, "wall_seconds": wall_seconds,
+        "curva_melhor_rouge_l": curve,
+    }
+
+
+def write_trials_csv(study, path: Path) -> None:
+    keys = sorted({k for t in study.trials for k in t.params})
+    attrs = ["final_eval_loss", "val_rouge_1", "val_rouge_2", "val_token_f1", "val_exact_match", "mlflow_run_id"]
+    with path.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=["trial", "state", "val_rouge_l"] + attrs + keys)
+        writer.writeheader()
+        for t in study.trials:
+            writer.writerow({"trial": t.number, "state": t.state.name, "val_rouge_l": t.value,
+                             **{a: t.user_attrs.get(a) for a in attrs}, **t.params})
+
+
+def write_comparison(summaries: list[dict], output: Path) -> list[Path]:
+    columns = ["otimizador", "trials", "completos", "podados", "falhos", "best_trial", "best_val_rouge_l",
+               "best_final_eval_loss", "test_rouge_l", "test_rouge_1", "test_rouge_2", "test_token_f1",
+               "test_exact_match", "wall_seconds", "best_params"]
+    write_json(output / "comparacao.json", summaries)
+    with (output / "comparacao.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=columns, extrasaction="ignore")
+        writer.writeheader()
+        for row in summaries:
+            writer.writerow(row | {"best_params": json.dumps(row.get("best_params"), ensure_ascii=False)})
+    paths = [output / "comparacao.json", output / "comparacao.csv"]
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return paths
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    for row in summaries:
+        curve = row["curva_melhor_rouge_l"]
+        ax.plot(range(1, len(curve) + 1), [math.nan if v is None else v for v in curve], marker="o", label=row["otimizador"])
+    ax.set(xlabel="trial", ylabel="melhor ROUGE-L na validação", title="Melhor ROUGE-L acumulado por otimizador")
+    ax.grid(alpha=0.3)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(output / "comparacao.png", dpi=120)
+    plt.close(fig)
+    return paths + [output / "comparacao.png"]
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dataset", type=Path, required=True, help="Arquivo .xlsx com colunas question e answer.")
+    parser.add_argument("--nome", required=True, help="Nome da comparação; grava em saida/<nome>/.")
+    parser.add_argument("--samplers", default=",".join(SAMPLERS), help=f"Lista separada por vírgula: {','.join(SAMPLERS)}.")
+    parser.add_argument("--n-trials", type=int, default=12, help="Orçamento de trials por otimizador (igual para todos).")
+    parser.add_argument("--pruner", choices=PRUNERS, default="asha", help="Pruner por eval_loss, igual para todos.")
+    parser.add_argument("--model-id", default="unsloth/Qwen3.5-9B")
+    parser.add_argument("--max-length", type=int, default=768, help="Para resumos clínicos longos, use ~2048.")
+    parser.add_argument("--max-new-tokens", type=int, default=256)
+    parser.add_argument("--rouge-samples", type=int, default=64, help="Exemplos fixos da validação usados no ROUGE-L.")
+    parser.add_argument("--test-samples", type=int, default=200, help="Exemplos do teste separado (no final).")
+    parser.add_argument("--eval-ratio", type=float, default=0.10)
+    parser.add_argument("--test-ratio", type=float, default=0.10)
+    parser.add_argument("--split-seed", type=int, default=42, help="Fixa a divisão treino/validação/teste.")
+    parser.add_argument("--seed", type=int, default=42, help="Seed do treino e dos otimizadores.")
+    parser.add_argument("--experiment-name", default="ada-comparacao-otimizadores")
+    parser.add_argument("--tracking-uri", help="Padrão: SQLite em saida/<nome>/mlflow.db.")
+    parser.add_argument("--skip-test", action="store_true", help="Não avalia o melhor trial no teste separado.")
+    parser.add_argument("--gpu", help="Índice da GPU (CUDA_VISIBLE_DEVICES).")
+    parser.add_argument("--dry-run", action="store_true", help="Confere dataset e splits e mostra o plano, sem treinar.")
+    parser.add_argument("--train-worker", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--test-worker", type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    if args.train_worker or args.test_worker:
+        return args
+    if not NOME_VALIDO.match(args.nome):
+        parser.error("--nome deve ter só letras, números, ponto, hífen ou sublinhado (sem barras).")
+    args.dataset = args.dataset.expanduser().resolve()
+    if args.dataset.suffix.lower() != ".xlsx" or not args.dataset.is_file():
+        parser.error(f"--dataset deve ser um arquivo .xlsx existente: {args.dataset}")
+    args.sampler_list = [s.strip() for s in args.samplers.split(",") if s.strip()]
+    unknown = sorted(set(args.sampler_list) - set(SAMPLERS))
+    if unknown or not args.sampler_list:
+        parser.error(f"--samplers inválido: {unknown or 'vazio'}. Opções: {', '.join(SAMPLERS)}.")
+    if args.n_trials < 1 or args.rouge_samples < 1 or args.test_samples < 1 or args.max_length < 1:
+        parser.error("n-trials, rouge-samples, test-samples e max-length devem ser positivos.")
+    if not (0 < args.eval_ratio < 1 and 0 < args.test_ratio < 1 and args.eval_ratio + args.test_ratio < 1):
+        parser.error("eval-ratio e test-ratio devem estar entre 0 e 1 e somar menos que 1.")
+    return args
+
+
+def main(argv=None) -> None:
+    args = parse_args(argv)
+    if args.gpu is not None:
+        os.environ["CUDA_VISIBLE_DEVICES"] = args.gpu
+    if args.train_worker:
+        run_train_worker(json.loads(args.train_worker.read_text(encoding="utf-8")))
+        return
+    if args.test_worker:
+        run_test_worker(json.loads(args.test_worker.read_text(encoding="utf-8")))
+        return
+    output = SAIDA / args.nome
+    spec = experiment_spec(args, args.dataset)
+    if args.dry_run:
+        train, val, test = load_splits(args.dataset, args.eval_ratio, args.test_ratio, args.split_seed)
+        print(json.dumps(spec | {"otimizadores": args.sampler_list, "n_trials_por_otimizador": args.n_trials,
+                                 "split": {"treino": len(train), "validacao": len(val), "teste": len(test)},
+                                 "output_dir": str(output)}, ensure_ascii=False, indent=2))
+        return
+    optuna = import_optuna()
+    import mlflow
+    from mlflow_tracking import configure_tracking
+
+    output.mkdir(parents=True, exist_ok=True)
+    signature = output / "study_config.json"
+    if signature.exists() and json.loads(signature.read_text(encoding="utf-8")) != spec:
+        raise ValueError("Dataset, código ou configuração mudaram desde a última execução. Use outro --nome.")
+    write_json(signature, spec)
+    tracking_uri, experiment = configure_tracking(output, args.experiment_name, args.tracking_uri)
+    storage = f"sqlite:///{output / 'optuna.db'}"
+    common = dict(dataset=str(args.dataset), eval_ratio=args.eval_ratio, test_ratio=args.test_ratio,
+                  split_seed=args.split_seed, seed=args.seed, model_id=args.model_id, max_length=args.max_length,
+                  max_new_tokens=args.max_new_tokens, rouge_samples=args.rouge_samples,
+                  test_samples=args.test_samples, pruner=args.pruner, storage=storage, tracking_uri=tracking_uri)
+    summaries = []
+    with mlflow.start_run(run_name=args.nome):
+        mlflow.log_dict(spec, "study_config.json")
+        mlflow.log_params({"otimizadores": ",".join(args.sampler_list), "n_trials": args.n_trials,
+                           "pruner": args.pruner, "max_length": args.max_length})
+        for name in args.sampler_list:
+            print(f"\n=== Otimizador: {name} ===")
+            summaries.append(run_sampler(name, args, optuna, mlflow, output, storage, tracking_uri, common))
+        for path in write_comparison(summaries, output):
+            mlflow.log_artifact(str(path))
+    for row in summaries:
+        print(f"{row['otimizador']:>7}: melhor ROUGE-L val={row['best_val_rouge_l']} "
+              f"teste={row.get('test_rouge_l')} (trial {row['best_trial']}, {row['podados']} podados)")
+    print(f"Resultados: {output}\nMLflow: {tracking_uri}; experimento: {experiment.name}")
+
+
+if __name__ == "__main__":
+    main()
