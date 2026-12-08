@@ -406,7 +406,11 @@ def run_sampler(name, args, optuna, mlflow, output, storage, tracking_uri, commo
                     try:
                         ensure_trial_artifacts_logged(trial_dir)
                     except Exception as error:
-                        raise TrialExecutionError(f"Trial {trial.number} terminou, mas o upload MLflow falhou: {error}")
+                        print(f"Aviso: trial {trial.number} terminou, mas o upload MLflow falhou: {error}")
+                        try:
+                            mlflow.set_tag("artifact_upload_error", str(error)[:1000])
+                        except Exception:
+                            pass
                 result = json.loads(result_path.read_text(encoding="utf-8"))
                 trial.set_user_attr("final_eval_loss", result["final_eval_loss"])
                 if result.get("pruned"):
