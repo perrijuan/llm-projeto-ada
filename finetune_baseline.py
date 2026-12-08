@@ -92,6 +92,22 @@ def previews_with_progress(generate_previews, model, tokenizer, examples, desc: 
     return results
 
 
+def checkpoint_usable(path: Path) -> bool:
+    required = ("adapter_model.safetensors", "optimizer.pt", "rng_state.pth", "scheduler.pt",
+                "trainer_state.json", "training_args.bin")
+    if any(not (path / name).is_file() or (path / name).stat().st_size == 0 for name in required):
+        return False
+    try:
+        json.loads((path / "trainer_state.json").read_text(encoding="utf-8"))
+        with (path / "adapter_model.safetensors").open("rb") as stream:
+            import struct
+            header_size = struct.unpack("<Q", stream.read(8))[0]
+            header = stream.read(header_size)
+        return len(header) == header_size and bool(json.loads(header))
+    except (OSError, ValueError, json.JSONDecodeError, struct.error):
+        return False
+
+
 def latest_checkpoint(output: Path) -> str | None:
     checkpoints = []
     for path in output.glob("checkpoint-*"):
@@ -99,7 +115,7 @@ def latest_checkpoint(output: Path) -> str | None:
             step = int(path.name.rsplit("-", 1)[1])
         except (IndexError, ValueError):
             continue
-        if (path / "trainer_state.json").is_file():
+        if checkpoint_usable(path):
             checkpoints.append((step, path))
     return str(max(checkpoints)[1]) if checkpoints else None
 
