@@ -194,7 +194,8 @@ def ensure_trial_artifacts_logged(out: Path) -> None:
     """Completa upload de artefatos de um trial; seguro repetir após interrupção."""
     import mlflow
 
-    for name in ("history.json", "result.json", "val_respostas.json"):
+    for name in ("history.json", "result.json", "val_respostas.json", "train_results.json",
+                 "trial_config.json", "seed.txt"):
         path = out / name
         if path.is_file():
             mlflow.log_artifact(str(path))
@@ -449,6 +450,10 @@ def run_sampler(name, args, optuna, mlflow, output, storage, tracking_uri, commo
                 code = spawn_worker("test", config, test_dir / "test_config.json", test_dir / "test_worker.log")
                 if code:
                     print(f"Aviso: avaliação de teste de {name} falhou; veja {test_dir / 'test_worker.log'}")
+            for artifact_name in ("test_config.json", "test_worker.log"):
+                artifact = test_dir / artifact_name
+                if artifact.is_file():
+                    mlflow.log_artifact(str(artifact))
             if test_result.exists():
                 summary.update({f"test_{k}": v for k, v in
                                 json.loads(test_result.read_text(encoding="utf-8")).items()})
