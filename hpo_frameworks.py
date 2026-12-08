@@ -399,6 +399,9 @@ def run_sampler(name, args, optuna, mlflow, output, storage, tracking_uri, commo
                     config = common | dict(params=params, output_dir=str(trial_dir), run_id=run.info.run_id,
                                            study_name=study_name, trial_id=trial._trial_id)
                     code = spawn_worker("train", config, trial_dir / "trial_config.json", trial_dir / "worker.log")
+                    if code and not result_path.exists():
+                        print(f"Trial {trial.number} falhou; tentando retomar uma vez do último checkpoint.")
+                        code = spawn_worker("train", config, trial_dir / "trial_config.json", trial_dir / "worker.log")
                     mlflow.log_artifact(str(trial_dir / "worker.log"))
                     if code and not result_path.exists():
                         raise TrialExecutionError(f"Trial {trial.number} falhou. Veja {trial_dir / 'worker.log'}")
