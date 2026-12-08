@@ -458,6 +458,9 @@ def run_sampler(name, args, optuna, mlflow, output, storage, tracking_uri, commo
                                        run_id=sampler_run.info.run_id)
                 code = spawn_worker("test", config, test_dir / "test_config.json", test_dir / "test_worker.log")
                 if code:
+                    print(f"Avaliação de teste de {name} falhou; tentando retomar uma vez do cache de geração.")
+                    code = spawn_worker("test", config, test_dir / "test_config.json", test_dir / "test_worker.log")
+                if code:
                     print(f"Aviso: avaliação de teste de {name} falhou; veja {test_dir / 'test_worker.log'}")
             for artifact_name in ("test_config.json", "test_worker.log"):
                 artifact = test_dir / artifact_name
