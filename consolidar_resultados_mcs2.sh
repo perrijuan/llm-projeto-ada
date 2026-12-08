@@ -2,12 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-mkdir -p resultados_mcs2/baseline-mcs2 resultados_mcs2/cmp-mcs2 resultados_mcs2/logs
+mkdir -p resultados_mcs2/baseline-mcs2 resultados_mcs2/cmp-mcs2 resultados_mcs2/logs resultados_mcs2/dataset
 
 sync_once() {
     [ ! -d saida/baseline-mcs2 ] || rsync -a --exclude 'checkpoint-*/' saida/baseline-mcs2/ resultados_mcs2/baseline-mcs2/ 2>/dev/null || true
     [ ! -d saida/cmp-mcs2 ] || rsync -a --exclude 'checkpoint-*/' saida/cmp-mcs2/ resultados_mcs2/cmp-mcs2/ 2>/dev/null || true
     [ ! -d logs ] || rsync -a logs/ resultados_mcs2/logs/ 2>/dev/null || true
+    [ ! -f dataset/multiclinsum2.xlsx ] || cp -u dataset/multiclinsum2.xlsx resultados_mcs2/dataset/ 2>/dev/null || true
+    [ ! -f multiclinsum2_test_set_with_summaries.zip ] || cp -u multiclinsum2_test_set_with_summaries.zip resultados_mcs2/dataset/ 2>/dev/null || true
 }
 
 if [ "${1:-}" = "--once" ]; then
