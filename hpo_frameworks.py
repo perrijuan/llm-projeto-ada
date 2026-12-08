@@ -160,7 +160,7 @@ def latest_checkpoint(output: Path) -> str | None:
 
 # ---------------------------------------------------------------- geração e métricas
 
-def generate_and_score(model, tokenizer, examples, max_new_tokens: int, desc: str):
+def generate_and_score(model, tokenizer, examples, max_new_tokens: int, desc: str, cache_path: Path | None = None):
     from tqdm.auto import tqdm
     from qwen_core import FastLanguageModel, generate_answer
     from metricas_texto import score_pairs
@@ -168,9 +168,22 @@ def generate_and_score(model, tokenizer, examples, max_new_tokens: int, desc: st
     FastLanguageModel.for_inference(model)
     model.eval()
     rows = []
-    for example in tqdm(examples, desc=desc, unit="resposta"):
+    if cache_path is not None and cache_path.is_file():
+        try:
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            cached = []
+        for index, row in enumerate(cached):
+            if index >= len(examples) or row.get("pergunta") != examples[index]["Question"]:
+                break
+            rows.append(row)
+    for index in tqdm(range(len(rows), len(examples)), desc=desc, unit="resposta",
+                      total=len(examples), initial=len(rows)):
+        example = examples[index]
         rows.append({"pergunta": example["Question"], "resposta_dataset": example["Answer"],
                      "resposta_modelo": generate_answer(model, tokenizer, example["Question"], max_new_tokens)})
+        if cache_path is not None:
+            write_json(cache_path, rows)
     metrics = score_pairs([r["resposta_modelo"] for r in rows], [r["resposta_dataset"] for r in rows])
     return metrics, rows
 
@@ -239,6 +252,10 @@ def run_train_worker(config: dict) -> None:
             mlflow.set_tag("optuna_state", "PRUNED")
             write_json(out / "result.json", metrics | {"pruned": True})
             return
+        model.zero_grad(set_to_none=True)
+        trainer.optimizer = None
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
         val_metrics, rows = generate_and_score(model, tokenizer, rouge_examples, config["max_new_tokens"], "ROUGE validação")
         metrics.update({f"val_{k}": v for k, v in val_metrics.items()})
         trainer.save_model(str(out / "adapter"))
@@ -262,11 +279,12 @@ def run_test_worker(config: dict) -> None:
     _, _, test_data = load_splits(Path(config["dataset"]), config["eval_ratio"],
                                   config["test_ratio"], config["split_seed"])
     examples = test_data.select(range(min(config["test_samples"], len(test_data))))
+    out = Path(config["output_dir"])
     model, tokenizer = FastLanguageModel.from_pretrained(
         model_name=config["adapter_dir"], max_seq_length=config["max_length"], dtype=precision_dtype(),
         load_in_4bit=True, load_in_16bit=False, full_finetuning=False, text_only=True)
-    metrics, rows = generate_and_score(model, tokenizer, examples, config["max_new_tokens"], "ROUGE teste")
-    out = Path(config["output_dir"])
+    metrics, rows = generate_and_score(model, tokenizer, examples, config["max_new_tokens"], "ROUGE teste",
+                                       cache_path=out / "teste_respostas.json")
     write_json(out / "teste_respostas.json", rows)
     write_json(out / "teste_result.json", metrics)
     mlflow.set_tracking_uri(config["tracking_uri"])
@@ -286,6 +304,12 @@ def _worker_pid_running(pid_path: Path, config_path: Path) -> int | None:
 
 def spawn_worker(mode: str, config: dict, config_path: Path, log_path: Path) -> int:
     write_json(config_path, config)
+    try:
+        current = ROOT / "logs" / "hpo-current-worker.log"
+        current.unlink(missing_ok=True)
+        current.symlink_to(log_path.resolve())
+    except OSError:
+        pass
     pid_path = config_path.with_suffix(".pid")
     running = _worker_pid_running(pid_path, config_path)
     if running is not None:
@@ -306,7 +330,8 @@ def spawn_worker(mode: str, config: dict, config_path: Path, log_path: Path) -> 
 # ---------------------------------------------------------------- controlador
 
 def experiment_spec(args, dataset: Path) -> dict:
-    files = [ROOT / "data_clean.py", ROOT / "qwen_core.py", ROOT / "metricas_texto.py", Path(__file__)]
+    files = [ROOT / "data_clean.py", ROOT / "qwen_core.py", ROOT / "metricas_texto.py",
+             ROOT / "precision.py", ROOT / "mlflow_tracking.py", Path(__file__)]
     return {
         "schema_version": 1, "dataset": str(dataset), "dataset_sha256": sha256(dataset),
         "model_id": args.model_id, "max_length": args.max_length, "eval_ratio": args.eval_ratio,
@@ -395,14 +420,16 @@ def run_sampler(name, args, optuna, mlflow, output, storage, tracking_uri, commo
         if summary["best_trial"] is not None and not args.skip_test:
             best = study.best_trial
             test_dir = Path(best.user_attrs["output_dir"])
-            config = common | dict(adapter_dir=str(test_dir / "adapter"), output_dir=str(test_dir),
-                                   run_id=sampler_run.info.run_id)
-            code = spawn_worker("test", config, test_dir / "test_config.json", test_dir / "test_worker.log")
-            if code == 0:
+            test_result = test_dir / "teste_result.json"
+            if not test_result.exists():
+                config = common | dict(adapter_dir=str(test_dir / "adapter"), output_dir=str(test_dir),
+                                       run_id=sampler_run.info.run_id)
+                code = spawn_worker("test", config, test_dir / "test_config.json", test_dir / "test_worker.log")
+                if code:
+                    print(f"Aviso: avaliação de teste de {name} falhou; veja {test_dir / 'test_worker.log'}")
+            if test_result.exists():
                 summary.update({f"test_{k}": v for k, v in
-                                json.loads((test_dir / "teste_result.json").read_text(encoding="utf-8")).items()})
-            else:
-                print(f"Aviso: avaliação de teste de {name} falhou; veja {test_dir / 'test_worker.log'}")
+                                json.loads(test_result.read_text(encoding="utf-8")).items()})
         mlflow.log_metrics({k: v for k, v in summary.items()
                             if isinstance(v, (int, float)) and not isinstance(v, bool) and v is not None})
     return summary
@@ -562,7 +589,14 @@ def main(argv=None) -> None:
                            "pruner": args.pruner, "max_length": args.max_length})
         for name in args.sampler_list:
             print(f"\n=== Otimizador: {name} ===")
-            summaries.append(run_sampler(name, args, optuna, mlflow, output, storage, tracking_uri, common))
+            try:
+                summaries.append(run_sampler(name, args, optuna, mlflow, output, storage, tracking_uri, common))
+            except Exception as error:
+                print(f"ERRO: otimizador {name} falhou: {error}")
+                summaries.append({"otimizador": name, "trials": 0, "completos": 0, "podados": 0, "falhos": 0,
+                                  "best_trial": None, "best_val_rouge_l": None, "best_final_eval_loss": None,
+                                  "best_params": None, "wall_seconds": 0.0, "curva_melhor_rouge_l": [],
+                                  "error": str(error)[:1000]})
         for path in write_comparison(summaries, output):
             mlflow.log_artifact(str(path))
     for row in summaries:
