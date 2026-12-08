@@ -275,13 +275,32 @@ def run_test_worker(config: dict) -> None:
         mlflow.log_artifact(str(out / "teste_respostas.json"))
 
 
+def _worker_pid_running(pid_path: Path, config_path: Path) -> int | None:
+    try:
+        pid = int(pid_path.read_text(encoding="utf-8").strip())
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except (OSError, ValueError):
+        return None
+    return pid if str(config_path).encode() in cmdline else None
+
+
 def spawn_worker(mode: str, config: dict, config_path: Path, log_path: Path) -> int:
     write_json(config_path, config)
+    pid_path = config_path.with_suffix(".pid")
+    running = _worker_pid_running(pid_path, config_path)
+    if running is not None:
+        print(f"Worker já estava ativo (pid {running}); aguardando em vez de duplicar o trial.")
+        while _worker_pid_running(pid_path, config_path) is not None:
+            time.sleep(30)
+        expected = Path(config["output_dir"]) / ("result.json" if mode == "train" else "teste_result.json")
+        return 0 if expected.exists() else 1
     with log_path.open("a", encoding="utf-8") as log:
         if log_path.stat().st_size:
             log.write(f"\n===== reinício do worker em {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} =====\n")
-        return subprocess.run([sys.executable, str(Path(__file__).resolve()), f"--{mode}-worker", str(config_path)],
-                              cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=False).returncode
+        process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), f"--{mode}-worker", str(config_path)],
+                                   cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+        pid_path.write_text(str(process.pid), encoding="utf-8")
+        return process.wait()
 
 
 # ---------------------------------------------------------------- controlador
