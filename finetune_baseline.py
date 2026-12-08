@@ -227,6 +227,29 @@ def run(config: BaselineConfig, bench) -> dict:
         return result
 
 
+def log_benchmark_artifacts(config: BaselineConfig) -> None:
+    """Loga JSON/relatórios/gráficos gerados somente após o fechamento do Benchmark."""
+    out = config.output_dir
+    benchmarks = out / "benchmarks"
+    run_id_file = out / "mlflow_run_id.txt"
+    if not benchmarks.is_dir() or not run_id_file.is_file():
+        return
+    try:
+        import mlflow
+        from mlflow_tracking import configure_tracking
+
+        tracking_uri, _ = configure_tracking(out, config.experiment_name, config.tracking_uri)
+        mlflow.set_tracking_uri(tracking_uri)
+        run_id = run_id_file.read_text(encoding="utf-8").strip()
+        with mlflow.start_run(run_id=run_id):
+            for directory in sorted(benchmarks.iterdir()):
+                if directory.is_dir():
+                    mlflow.log_artifacts(str(directory), artifact_path=f"benchmarks/{directory.name}")
+        print(f"Artefatos de benchmark registrados no MLflow da run {run_id}")
+    except Exception as error:
+        print(f"Aviso: não foi possível registrar artefatos de benchmark no MLflow: {error}")
+
+
 def parse_config(argv=None) -> tuple[BaselineConfig, argparse.Namespace]:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dataset", type=Path, required=True, help="Arquivo .xlsx com colunas question e answer.")
@@ -268,8 +291,11 @@ def main(argv=None) -> None:
     if (config.output_dir / "adapter_config.json").exists():
         raise FileExistsError(f"Já existe um adaptador em {config.output_dir}. Escolha outro --nome.")
     from benchmark import benchmark_run
-    with benchmark_run("train", config.output_dir) as bench:
-        run(config, bench)
+    try:
+        with benchmark_run("train", config.output_dir) as bench:
+            run(config, bench)
+    finally:
+        log_benchmark_artifacts(config)
 
 
 if __name__ == "__main__":
