@@ -217,7 +217,7 @@ def ensure_trial_artifacts_logged(out: Path) -> None:
     import mlflow
 
     for name in ("history.json", "result.json", "val_respostas.json", "train_results.json",
-                 "trial_config.json", "seed.txt"):
+                 "treino_resumo.json", "trial_config.json", "seed.txt"):
         path = out / name
         if path.is_file():
             mlflow.log_artifact(str(path))
@@ -230,6 +230,7 @@ def ensure_trial_artifacts_logged(out: Path) -> None:
 
 def run_train_worker(config: dict) -> None:
     from qwen_core import FastLanguageModel, load_model  # Unsloth antes de torch/transformers/trl
+    from precision import precision_dtype
     optuna = import_optuna()
     import torch
     from transformers import TrainerCallback, set_seed
@@ -264,42 +265,55 @@ def run_train_worker(config: dict) -> None:
         started = time.perf_counter()
         if torch.cuda.is_available():
             torch.cuda.reset_peak_memory_stats()
-        model, tokenizer = load_model(config["model_id"], config["max_length"], seed)
-        FastLanguageModel.for_training(model)
-        args = SFTConfig(**training_kwargs(config["params"], out, seed, config["max_length"]))
-        pruning = PruneOnEvalLoss()
-        trainer = SFTTrainer(model=model, processing_class=tokenizer, args=args,
-                             train_dataset=format_dataset(train_data, tokenizer),
-                             eval_dataset=format_dataset(eval_data, tokenizer), callbacks=[pruning])
-        log_trial_setup(args, model)
-        resume = latest_checkpoint(out)
-        if resume:
-            print(f"Retomando trial de {resume}")
-            mlflow.set_tag("resume_checkpoint", resume)
-        result = trainer.train(resume_from_checkpoint=resume)
-        write_json(out / "history.json", trainer.state.log_history)
-        final_eval = next((r for r in reversed(trainer.state.log_history) if "eval_loss" in r), None)
-        if final_eval is None or not math.isfinite(float(final_eval["eval_loss"])):
-            raise ValueError("O treino não produziu eval_loss finita.")
-        metrics = {"final_eval_loss": float(final_eval["eval_loss"]),
-                   "training_wall_seconds": time.perf_counter() - started,
-                   "peak_vram_gib": torch.cuda.max_memory_allocated() / 1024**3 if torch.cuda.is_available() else 0.0}
-        if pruning.pruned_at is not None:
-            metrics["pruned_at_epoch"] = pruning.pruned_at
-            mlflow.log_metrics(metrics)
-            mlflow.set_tag("optuna_state", "PRUNED")
-            write_json(out / "result.json", metrics | {"pruned": True})
-            ensure_trial_artifacts_logged(out)
-            return
-        model.zero_grad(set_to_none=True)
-        trainer.optimizer = None
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-        trainer.save_model(str(out / "adapter"))
-        tokenizer.save_pretrained(str(out / "adapter"))
-        trainer.save_metrics("train", result.metrics)
-        (out / "seed.txt").write_text(str(seed), encoding="utf-8")
-        val_metrics, rows = generate_and_score(model, tokenizer, rouge_examples, config["max_new_tokens"], "ROUGE validação")
+        adapter_dir = out / "adapter"
+        summary_path = out / "treino_resumo.json"
+        adapter_ready = (adapter_dir / "adapter_config.json").is_file() and summary_path.is_file()
+        if adapter_ready:
+            print(f"Adaptador já treinado encontrado em {adapter_dir}; pulando para a validação ROUGE.")
+            model, tokenizer = FastLanguageModel.from_pretrained(
+                model_name=str(adapter_dir), max_seq_length=config["max_length"], dtype=precision_dtype(),
+                load_in_4bit=True, load_in_16bit=False, full_finetuning=False, text_only=True)
+            metrics = json.loads(summary_path.read_text(encoding="utf-8"))
+            trainer = None
+        else:
+            model, tokenizer = load_model(config["model_id"], config["max_length"], seed)
+            FastLanguageModel.for_training(model)
+            args = SFTConfig(**training_kwargs(config["params"], out, seed, config["max_length"]))
+            pruning = PruneOnEvalLoss()
+            trainer = SFTTrainer(model=model, processing_class=tokenizer, args=args,
+                                 train_dataset=format_dataset(train_data, tokenizer),
+                                 eval_dataset=format_dataset(eval_data, tokenizer), callbacks=[pruning])
+            log_trial_setup(args, model)
+            resume = latest_checkpoint(out)
+            if resume:
+                print(f"Retomando trial de {resume}")
+                mlflow.set_tag("resume_checkpoint", resume)
+            result = trainer.train(resume_from_checkpoint=resume)
+            write_json(out / "history.json", trainer.state.log_history)
+            final_eval = next((r for r in reversed(trainer.state.log_history) if "eval_loss" in r), None)
+            if final_eval is None or not math.isfinite(float(final_eval["eval_loss"])):
+                raise ValueError("O treino não produziu eval_loss finita.")
+            metrics = {"final_eval_loss": float(final_eval["eval_loss"]),
+                       "training_wall_seconds": time.perf_counter() - started,
+                       "peak_vram_gib": torch.cuda.max_memory_allocated() / 1024**3 if torch.cuda.is_available() else 0.0}
+            if pruning.pruned_at is not None:
+                metrics["pruned_at_epoch"] = pruning.pruned_at
+                mlflow.log_metrics(metrics)
+                mlflow.set_tag("optuna_state", "PRUNED")
+                write_json(out / "result.json", metrics | {"pruned": True})
+                ensure_trial_artifacts_logged(out)
+                return
+            model.zero_grad(set_to_none=True)
+            trainer.optimizer = None
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            write_json(summary_path, metrics)
+            trainer.save_model(str(adapter_dir))
+            tokenizer.save_pretrained(str(adapter_dir))
+            trainer.save_metrics("train", result.metrics)
+            (out / "seed.txt").write_text(str(seed), encoding="utf-8")
+        val_metrics, rows = generate_and_score(model, tokenizer, rouge_examples, config["max_new_tokens"], "ROUGE validação",
+                                               cache_path=out / "val_respostas.json")
         metrics.update({f"val_{k}": v for k, v in val_metrics.items()})
         write_json(out / "val_respostas.json", rows)
         write_json(out / "result.json", metrics | {"pruned": False})

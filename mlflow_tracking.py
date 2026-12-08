@@ -86,9 +86,12 @@ def log_trial_setup(args, model):
 def log_trial_results(metrics, output: Path, trainer, tokenizer, *, package_model=False):
     """Log final metrics and existing local artifacts without copying base weights."""
     import mlflow
-    mlflow.log_metrics(metrics, step=trainer.state.global_step)
+    if trainer is not None:
+        mlflow.log_metrics(metrics, step=trainer.state.global_step)
+    else:
+        mlflow.log_metrics(metrics)
     for name in ('history.json', 'result.json', 'val_respostas.json', 'train_results.json',
-                 'trial_config.json', 'seed.txt'):
+                 'treino_resumo.json', 'trial_config.json', 'seed.txt'):
         path = output / name
         if path.is_file():
             mlflow.log_artifact(str(path))
