@@ -190,6 +190,20 @@ def generate_and_score(model, tokenizer, examples, max_new_tokens: int, desc: st
 
 # ---------------------------------------------------------------- workers (subprocesso por trial)
 
+def ensure_trial_artifacts_logged(out: Path) -> None:
+    """Completa upload de artefatos de um trial; seguro repetir após interrupção."""
+    import mlflow
+
+    for name in ("history.json", "result.json", "val_respostas.json"):
+        path = out / name
+        if path.is_file():
+            mlflow.log_artifact(str(path))
+    adapter = out / "adapter"
+    if (adapter / "adapter_config.json").is_file():
+        mlflow.log_artifacts(str(adapter), artifact_path="adapter")
+    (out / "mlflow_artifacts.done").write_text("ok\n", encoding="utf-8")
+
+
 def run_train_worker(config: dict) -> None:
     from qwen_core import FastLanguageModel, load_model  # Unsloth antes de torch/transformers/trl
     optuna = import_optuna()
@@ -251,6 +265,7 @@ def run_train_worker(config: dict) -> None:
             mlflow.log_metrics(metrics)
             mlflow.set_tag("optuna_state", "PRUNED")
             write_json(out / "result.json", metrics | {"pruned": True})
+            ensure_trial_artifacts_logged(out)
             return
         model.zero_grad(set_to_none=True)
         trainer.optimizer = None
@@ -266,6 +281,7 @@ def run_train_worker(config: dict) -> None:
         write_json(out / "result.json", metrics | {"pruned": False})
         mlflow.log_artifact(str(out / "val_respostas.json"))
         log_trial_results(metrics, out, trainer, tokenizer)
+        (out / "mlflow_artifacts.done").write_text("ok\n", encoding="utf-8")
 
 
 def run_test_worker(config: dict) -> None:
@@ -291,6 +307,7 @@ def run_test_worker(config: dict) -> None:
     with mlflow.start_run(run_id=config["run_id"]):
         mlflow.log_metrics({f"test_{k}": v for k, v in metrics.items()})
         mlflow.log_artifact(str(out / "teste_respostas.json"))
+        mlflow.log_artifact(str(out / "teste_result.json"))
 
 
 def _worker_pid_running(pid_path: Path, config_path: Path) -> int | None:
@@ -382,8 +399,13 @@ def run_sampler(name, args, optuna, mlflow, output, storage, tracking_uri, commo
                                            study_name=study_name, trial_id=trial._trial_id)
                     code = spawn_worker("train", config, trial_dir / "trial_config.json", trial_dir / "worker.log")
                     mlflow.log_artifact(str(trial_dir / "worker.log"))
-                    if code:
+                    if code and not result_path.exists():
                         raise TrialExecutionError(f"Trial {trial.number} falhou. Veja {trial_dir / 'worker.log'}")
+                if result_path.exists() and not (trial_dir / "mlflow_artifacts.done").exists():
+                    try:
+                        ensure_trial_artifacts_logged(trial_dir)
+                    except Exception as error:
+                        raise TrialExecutionError(f"Trial {trial.number} terminou, mas o upload MLflow falhou: {error}")
                 result = json.loads(result_path.read_text(encoding="utf-8"))
                 trial.set_user_attr("final_eval_loss", result["final_eval_loss"])
                 if result.get("pruned"):
