@@ -306,7 +306,9 @@ def main(argv=None) -> None:
                          default=str, ensure_ascii=False, indent=2))
         return
     if (config.output_dir / "adapter_config.json").exists():
-        raise FileExistsError(f"Já existe um adaptador em {config.output_dir}. Escolha outro --nome.")
+        if (config.output_dir / "comparisons.json").exists():
+            raise FileExistsError(f"Já existe um adaptador em {config.output_dir}. Escolha outro --nome.")
+        print(f"Aviso: adaptador parcial encontrado em {config.output_dir}; retomando para completar artefatos.")
     from benchmark import benchmark_run
     try:
         with benchmark_run("train", config.output_dir) as bench:
