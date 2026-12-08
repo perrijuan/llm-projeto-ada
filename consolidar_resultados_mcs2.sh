@@ -5,6 +5,9 @@ cd "$(dirname "$0")"
 mkdir -p resultados_mcs2/baseline-mcs2 resultados_mcs2/cmp-mcs2 resultados_mcs2/logs resultados_mcs2/dataset
 
 sync_once() {
+    if [ -f saida/baseline-mcs2/adapter_config.json ] && [ ! -f resultados_mcs2/.baseline_mlflow_complemento.done ] && ! pgrep -f 'finetune_baseline.py.*baseline-mcs2' >/dev/null; then
+        .venv/bin/python complementar_mlflow_baseline.py >> logs/complemento-mlflow-baseline.log 2>&1 && touch resultados_mcs2/.baseline_mlflow_complemento.done || true
+    fi
     [ ! -d saida/baseline-mcs2 ] || rsync -a --exclude 'checkpoint-*/' saida/baseline-mcs2/ resultados_mcs2/baseline-mcs2/ 2>/dev/null || true
     [ ! -d saida/cmp-mcs2 ] || rsync -a --exclude 'checkpoint-*/' saida/cmp-mcs2/ resultados_mcs2/cmp-mcs2/ 2>/dev/null || true
     [ ! -d logs ] || rsync -a logs/ resultados_mcs2/logs/ 2>/dev/null || true
