@@ -538,6 +538,7 @@ def main(argv=None) -> None:
     with parent_context as parent_run:
         parent_run_id_file.write_text(parent_run.info.run_id, encoding="utf-8")
         mlflow.log_dict(spec, "study_config.json")
+        mlflow.log_artifact(str(args.dataset), artifact_path="dataset")
         mlflow.log_params({"otimizadores": ",".join(args.sampler_list), "n_trials": args.n_trials,
                            "pruner": args.pruner, "max_length": args.max_length})
         for name in args.sampler_list:

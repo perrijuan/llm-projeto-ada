@@ -217,6 +217,7 @@ def run(config: BaselineConfig, bench) -> dict:
         })
         mlflow.log_dict(asdict(config) | {"output_dir": str(out), "dataset_sha256": dataset_sha256},
                         "baseline_config_mlflow.json")
+        mlflow.log_artifact(str(config.dataset), artifact_path="dataset")
         try:
             result = run_training(config, bench)
         except Exception:
