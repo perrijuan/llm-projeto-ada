@@ -97,10 +97,10 @@ def checkpoint_usable(path: Path) -> bool:
                 "trainer_state.json", "training_args.bin")
     if any(not (path / name).is_file() or (path / name).stat().st_size == 0 for name in required):
         return False
+    import struct
     try:
         json.loads((path / "trainer_state.json").read_text(encoding="utf-8"))
         with (path / "adapter_model.safetensors").open("rb") as stream:
-            import struct
             header_size = struct.unpack("<Q", stream.read(8))[0]
             header = stream.read(header_size)
         return len(header) == header_size and bool(json.loads(header))
