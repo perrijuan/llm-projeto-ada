@@ -440,6 +440,8 @@ def run_sampler(name, args, optuna, mlflow, output, storage, tracking_uri, commo
         summary = summarize_study(name, study, optuna, time.perf_counter() - started)
         write_trials_csv(study, sampler_dir / "trials.csv")
         mlflow.log_artifact(str(sampler_dir / "trials.csv"))
+        for plot in write_sampler_plots(study, sampler_dir):
+            mlflow.log_artifact(str(plot))
         if summary["best_trial"] is not None and not args.skip_test:
             best = study.best_trial
             test_dir = Path(best.user_attrs["output_dir"])
@@ -481,6 +483,64 @@ def summarize_study(name, study, optuna, wall_seconds) -> dict:
         "best_params": best.params if best else None, "wall_seconds": wall_seconds,
         "curva_melhor_rouge_l": curve,
     }
+
+
+def write_sampler_plots(study, sampler_dir: Path) -> list[Path]:
+    """Gera PNGs locais de loss por trial e ROUGE-L final do estudo."""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return []
+
+    paths = []
+    fig, axes = plt.subplots(2, 1, figsize=(9, 7), sharex=False)
+    plotted = False
+    for trial in sorted(study.trials, key=lambda t: t.number):
+        output_dir = trial.user_attrs.get("output_dir")
+        if not output_dir:
+            continue
+        history_path = Path(output_dir) / "history.json"
+        if not history_path.is_file():
+            continue
+        try:
+            history = json.loads(history_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        train = [(row.get("step"), row["loss"]) for row in history if row.get("loss") is not None]
+        evaluation = [(row.get("epoch"), row["eval_loss"]) for row in history if row.get("eval_loss") is not None]
+        label = f"trial {trial.number}"
+        if train:
+            axes[0].plot([x for x, _ in train], [y for _, y in train], linewidth=1.1, alpha=0.8, label=label)
+            plotted = True
+        if evaluation:
+            axes[1].plot([x for x, _ in evaluation], [y for _, y in evaluation], marker="o", label=label)
+            plotted = True
+    if plotted:
+        axes[0].set(xlabel="step", ylabel="loss treino", title=f"{sampler_dir.name}: loss de treino por trial")
+        axes[1].set(xlabel="época", ylabel="eval_loss", title="entropia cruzada de validação")
+        for ax in axes:
+            ax.grid(alpha=0.25)
+            ax.legend(fontsize=7, ncol=3)
+        fig.tight_layout()
+        path = sampler_dir / "loss_trials.png"
+        fig.savefig(path, dpi=130)
+        paths.append(path)
+    plt.close(fig)
+
+    complete = [t for t in sorted(study.trials, key=lambda t: t.number) if t.value is not None]
+    if complete:
+        fig, ax = plt.subplots(figsize=(8, 4.2))
+        ax.bar([str(t.number) for t in complete], [t.value for t in complete], color="#3b82f6")
+        ax.set(xlabel="trial", ylabel="ROUGE-L validação", title=f"{sampler_dir.name}: objetivo final por trial")
+        ax.grid(axis="y", alpha=0.25)
+        fig.tight_layout()
+        path = sampler_dir / "rouge_trials.png"
+        fig.savefig(path, dpi=130)
+        plt.close(fig)
+        paths.append(path)
+    return paths
 
 
 def write_trials_csv(study, path: Path) -> None:
