@@ -295,12 +295,12 @@ def run_train_worker(config: dict) -> None:
         trainer.optimizer = None
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-        val_metrics, rows = generate_and_score(model, tokenizer, rouge_examples, config["max_new_tokens"], "ROUGE validação")
-        metrics.update({f"val_{k}": v for k, v in val_metrics.items()})
         trainer.save_model(str(out / "adapter"))
         tokenizer.save_pretrained(str(out / "adapter"))
         trainer.save_metrics("train", result.metrics)
         (out / "seed.txt").write_text(str(seed), encoding="utf-8")
+        val_metrics, rows = generate_and_score(model, tokenizer, rouge_examples, config["max_new_tokens"], "ROUGE validação")
+        metrics.update({f"val_{k}": v for k, v in val_metrics.items()})
         write_json(out / "val_respostas.json", rows)
         write_json(out / "result.json", metrics | {"pruned": False})
         mlflow.log_artifact(str(out / "val_respostas.json"))
