@@ -140,10 +140,26 @@ def training_kwargs(params: dict, output_dir: Path, seed: int, max_length: int) 
         output_dir=str(output_dir), dataset_text_field="text", max_length=max_length,
         per_device_train_batch_size=1, per_device_eval_batch_size=1, gradient_accumulation_steps=4,
         **params, eval_strategy="epoch", save_strategy="steps", save_steps=50,
-        save_total_limit=1, optim="adamw_8bit",
+        save_total_limit=2, optim="adamw_8bit",
         **precision_kwargs(), packing=False, gradient_checkpointing=True,
         report_to="mlflow", seed=seed, data_seed=seed, dataset_num_proc=1, disable_tqdm=False,
     )
+
+
+def checkpoint_usable(path: Path) -> bool:
+    required = ("adapter_model.safetensors", "optimizer.pt", "rng_state.pth", "scheduler.pt",
+                "trainer_state.json", "training_args.bin")
+    if any(not (path / name).is_file() or (path / name).stat().st_size == 0 for name in required):
+        return False
+    try:
+        json.loads((path / "trainer_state.json").read_text(encoding="utf-8"))
+        with (path / "adapter_model.safetensors").open("rb") as stream:
+            import struct
+            header_size = struct.unpack("<Q", stream.read(8))[0]
+            header = stream.read(header_size)
+        return len(header) == header_size and bool(json.loads(header))
+    except (OSError, ValueError, json.JSONDecodeError, struct.error):
+        return False
 
 
 def latest_checkpoint(output: Path) -> str | None:
@@ -153,7 +169,7 @@ def latest_checkpoint(output: Path) -> str | None:
             step = int(path.name.rsplit("-", 1)[1])
         except (IndexError, ValueError):
             continue
-        if (path / "trainer_state.json").is_file():
+        if checkpoint_usable(path):
             checkpoints.append((step, path))
     return str(max(checkpoints)[1]) if checkpoints else None
 
@@ -190,6 +206,12 @@ def generate_and_score(model, tokenizer, examples, max_new_tokens: int, desc: st
 
 # ---------------------------------------------------------------- workers (subprocesso por trial)
 
+def cleanup_checkpoints(out: Path) -> None:
+    import shutil
+    for checkpoint in out.glob("checkpoint-*"):
+        shutil.rmtree(checkpoint, ignore_errors=True)
+
+
 def ensure_trial_artifacts_logged(out: Path) -> None:
     """Completa upload de artefatos de um trial; seguro repetir após interrupção."""
     import mlflow
@@ -203,6 +225,7 @@ def ensure_trial_artifacts_logged(out: Path) -> None:
     if (adapter / "adapter_config.json").is_file():
         mlflow.log_artifacts(str(adapter), artifact_path="adapter")
     (out / "mlflow_artifacts.done").write_text("ok\n", encoding="utf-8")
+    cleanup_checkpoints(out)
 
 
 def run_train_worker(config: dict) -> None:
@@ -283,6 +306,7 @@ def run_train_worker(config: dict) -> None:
         mlflow.log_artifact(str(out / "val_respostas.json"))
         log_trial_results(metrics, out, trainer, tokenizer)
         (out / "mlflow_artifacts.done").write_text("ok\n", encoding="utf-8")
+        cleanup_checkpoints(out)
 
 
 def run_test_worker(config: dict) -> None:
