@@ -48,6 +48,8 @@ def run_training(bench) -> None:
         baseline_previews = generate_previews(model, tokenizer, comparison_examples)
 
     with bench.phase("trainer_setup_and_tokenization"):
+        from precision import precision_kwargs
+
         FastLanguageModel.for_training(model)
         trainer = SFTTrainer(
             model=model,
@@ -69,8 +71,7 @@ def run_training(bench) -> None:
                 save_strategy="epoch",
                 save_total_limit=1,
                 optim="adamw_8bit",
-                bf16=True,
-                fp16=False,
+                **precision_kwargs(),
                 packing=False,
                 gradient_checkpointing=True,
                 report_to="none",

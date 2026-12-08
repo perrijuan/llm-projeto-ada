@@ -4,7 +4,8 @@ Imports MLflow lazily so --dry-run does not need tracking dependencies and
 Unsloth can still be imported before torch/transformers.
 """
 from contextlib import contextmanager
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
+from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -40,12 +41,43 @@ def trial_run(config, train_count, eval_count):
 def log_trial_setup(args, model):
     """Save full snapshots; report_to='mlflow' handles parameters and curves."""
     import mlflow
+
+    def log_params_resilient(params):
+        try:
+            mlflow.log_params(params)
+            return
+        except Exception as error:
+            if "Changing param values is not allowed" not in str(error):
+                raise
+        for key, value in params.items():
+            try:
+                mlflow.log_param(key, value)
+            except Exception as error:
+                if "Changing param values is not allowed" not in str(error):
+                    raise
+                mlflow.set_tag(f"current_{key}", str(value))
+                print(f"Aviso: param MLflow {key} já existia; valor atual registrado como tag.")
+
+    def safe_version(name):
+        try:
+            return version(name)
+        except PackageNotFoundError:
+            return None
+
     lora = json.loads(json.dumps(model.peft_config['default'].to_dict(),
                                 default=lambda v: sorted(v) if isinstance(v, set) else str(v)))
+    kernel_flags = {
+        'unsloth_forced_float32': os.environ.get('UNSLOTH_FORCE_FLOAT32', '0'),
+        'xformers_available': str(find_spec('xformers') is not None).lower(),
+        'causal_conv1d_available': str(find_spec('causal_conv1d') is not None).lower(),
+        'mslk_available': str(find_spec('mslk') is not None).lower(),
+    }
+    log_params_resilient(kernel_flags)
     snapshots = {
-        'sft_config': args.to_dict(), 'lora_config': lora,
-        'versions': {name: version(name) for name in
-                     ('torch', 'transformers', 'trl', 'unsloth', 'peft', 'optuna', 'mlflow')},
+        'sft_config': args.to_dict(), 'lora_config': lora, 'kernel_flags': kernel_flags,
+        'versions': {name: safe_version(name) for name in
+                     ('torch', 'transformers', 'trl', 'unsloth', 'peft', 'optuna', 'mlflow',
+                      'xformers', 'mslk', 'causal-conv1d')},
     }
     for name, data in snapshots.items():
         mlflow.log_dict(data, f'{name}.json')

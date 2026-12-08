@@ -288,6 +288,7 @@ def run_evaluation(args, bench=None) -> None:
 
     with phase("runtime_imports"):
         from qwen_core import FastLanguageModel, generate_answer
+        from precision import precision_dtype
         import torch
         from transformers import set_seed
 
@@ -295,15 +296,13 @@ def run_evaluation(args, bench=None) -> None:
         raise FileNotFoundError(f"Adaptador treinado não encontrado em {model_dir}")
     if not torch.cuda.is_available():
         raise RuntimeError("A inferência requer uma GPU NVIDIA com CUDA.")
-    if not torch.cuda.is_bf16_supported():
-        raise RuntimeError("Esta configuração requer uma GPU com suporte a BF16.")
 
     def load_inference_model(model_name):
         set_seed(seed)
         model, tokenizer = FastLanguageModel.from_pretrained(
             model_name=model_name,
             max_seq_length=MAX_LENGTH,
-            dtype=torch.bfloat16,
+            dtype=precision_dtype(),
             load_in_4bit=True,
             load_in_16bit=False,
             full_finetuning=False,

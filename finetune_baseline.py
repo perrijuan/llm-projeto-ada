@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import asdict, dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -43,20 +44,25 @@ class BaselineConfig:
     seed: int = 42
     preview_count: int = 3
     min_free_vram_gib: float = 12.0
+    experiment_name: str = "ada-baseline"
+    tracking_uri: str | None = None
 
     @property
     def output_dir(self) -> Path:
         return SAIDA / self.nome
 
     def sft_kwargs(self) -> dict:
+        from precision import precision_kwargs
+
         return dict(
             output_dir=str(self.output_dir), dataset_text_field="text", max_length=self.max_length,
             per_device_train_batch_size=1, per_device_eval_batch_size=1, gradient_accumulation_steps=4,
             num_train_epochs=self.epochs, learning_rate=self.learning_rate, warmup_ratio=self.warmup_ratio,
             lr_scheduler_type=self.lr_scheduler_type, weight_decay=self.weight_decay,
-            logging_steps=5, eval_strategy="epoch", save_strategy="no", optim="adamw_8bit",
-            bf16=True, fp16=False, packing=False, gradient_checkpointing=True,
-            report_to="none", seed=self.seed, data_seed=self.seed, dataset_num_proc=1,
+            logging_steps=5, eval_strategy="epoch", save_strategy="steps", save_steps=50,
+            save_total_limit=2, optim="adamw_8bit",
+            **precision_kwargs(), packing=False, gradient_checkpointing=True,
+            report_to="mlflow", seed=self.seed, data_seed=self.seed, dataset_num_proc=1,
             disable_tqdm=False,
         )
 
@@ -86,7 +92,19 @@ def previews_with_progress(generate_previews, model, tokenizer, examples, desc: 
     return results
 
 
-def run(config: BaselineConfig, bench) -> dict:
+def latest_checkpoint(output: Path) -> str | None:
+    checkpoints = []
+    for path in output.glob("checkpoint-*"):
+        try:
+            step = int(path.name.rsplit("-", 1)[1])
+        except (IndexError, ValueError):
+            continue
+        if (path / "trainer_state.json").is_file():
+            checkpoints.append((step, path))
+    return str(max(checkpoints)[1]) if checkpoints else None
+
+
+def run_training(config: BaselineConfig, bench) -> dict:
     from finetune_9b import GpuGuard, PreviewWriter
 
     with bench.phase("runtime_imports"):
@@ -95,6 +113,8 @@ def run(config: BaselineConfig, bench) -> dict:
         from trl import SFTConfig, SFTTrainer
         from benchmark import instrument_trainer
         from data_clean import format_dataset, load_data
+        from mlflow_tracking import log_trial_setup
+        import mlflow
 
     GpuGuard(config.min_free_vram_gib).check()
     out = config.output_dir
@@ -110,6 +130,8 @@ def run(config: BaselineConfig, bench) -> dict:
     with bench.phase("dataset_loading"):
         train_data, eval_data = load_data(config.dataset, config.eval_ratio, config.seed)
         print(f"Exemplos: {len(train_data)} para treino, {len(eval_data)} para avaliação.")
+    mlflow.log_params({"train_examples": len(train_data), "validation_examples": len(eval_data)})
+    os.environ["HF_MLFLOW_LOG_ARTIFACTS"] = "FALSE"
     with bench.phase("model_loading"):
         model, tokenizer = load_model(config.model_id, config.max_length, config.seed)
     previews = eval_data.select(range(min(config.preview_count, len(eval_data))))
@@ -128,10 +150,15 @@ def run(config: BaselineConfig, bench) -> dict:
                   f"passam de {config.max_length} tokens e perdem o fim da resposta. Considere --max-length maior.")
         trainer = SFTTrainer(model=model, processing_class=tokenizer, train_dataset=train_text,
                              eval_dataset=eval_text, args=SFTConfig(**config.sft_kwargs()))
+        log_trial_setup(trainer.args, model)
         model.print_trainable_parameters()
     instrument_trainer(trainer, bench)
+    resume = latest_checkpoint(out)
+    if resume:
+        print(f"Retomando treinamento de {resume}")
+        mlflow.set_tag("resume_checkpoint", resume)
     with bench.phase("trainer_train_total"):
-        result = trainer.train()
+        result = trainer.train(resume_from_checkpoint=resume)
     with bench.phase("final_model_saving"):
         trainer.save_model(str(out))
         tokenizer.save_pretrained(str(out))
@@ -145,9 +172,59 @@ def run(config: BaselineConfig, bench) -> dict:
     with bench.phase("finetuned_previews"):
         after = previews_with_progress(generate_previews, model, tokenizer, previews, "Prévias depois")
     PreviewWriter(out, config.seed).write(before, after)
+    metrics = {}
+    if final_eval.get("eval_loss") is not None:
+        metrics["final_eval_loss"] = float(final_eval["eval_loss"])
+    for split, values in lengths.items():
+        for key in ("exemplos", "truncados", "fracao_truncada", "mediana", "maximo"):
+            if values.get(key) is not None:
+                metrics[f"tokens_{split}_{key}"] = float(values[key])
+    if metrics:
+        mlflow.log_metrics(metrics, step=trainer.state.global_step)
+    for path in sorted(out.iterdir()):
+        if path.is_file():
+            mlflow.log_artifact(str(path), artifact_path="run_files")
     print(f"Perda de validação final: {final_eval.get('eval_loss')}")
     print(f"Resultados em {out}")
     return final_eval
+
+
+def run(config: BaselineConfig, bench) -> dict:
+    with bench.phase("runtime_imports"):
+        import qwen_core  # aplica os patches do Unsloth antes de MLflow/transformers
+        import mlflow
+        from mlflow_tracking import configure_tracking
+
+    out = config.output_dir
+    out.mkdir(parents=True, exist_ok=True)
+    tracking_uri, experiment = configure_tracking(out, config.experiment_name, config.tracking_uri)
+    mlflow.set_tracking_uri(tracking_uri)
+    dataset_sha256 = hashlib.sha256(config.dataset.read_bytes()).hexdigest()
+    run_id_file = out / "mlflow_run_id.txt"
+    run_id = run_id_file.read_text(encoding="utf-8").strip() if run_id_file.is_file() else None
+    try:
+        run_context = mlflow.start_run(run_id=run_id, run_name=config.nome) if run_id else mlflow.start_run(run_name=config.nome)
+    except Exception as error:
+        print(f"Aviso: não foi possível reabrir a run MLflow {run_id}: {error}")
+        run_context = mlflow.start_run(run_name=config.nome)
+    with run_context as active_run:
+        run_id_file.write_text(active_run.info.run_id, encoding="utf-8")
+        mlflow.log_params({
+            "dataset": str(config.dataset), "dataset_sha256": dataset_sha256,
+            "model_id": config.model_id, "max_length": config.max_length,
+            "eval_ratio": config.eval_ratio, "seed": config.seed,
+            "precision": "bf16" if qwen_core.use_bfloat16() else "fp16",
+        })
+        mlflow.log_dict(asdict(config) | {"output_dir": str(out), "dataset_sha256": dataset_sha256},
+                        "baseline_config_mlflow.json")
+        try:
+            result = run_training(config, bench)
+        except Exception:
+            mlflow.set_tag("status", "failed")
+            raise
+        mlflow.set_tag("status", "completed")
+        print(f"MLflow: {tracking_uri}; experimento: {experiment.name}")
+        return result
 
 
 def parse_config(argv=None) -> tuple[BaselineConfig, argparse.Namespace]:
@@ -159,6 +236,8 @@ def parse_config(argv=None) -> tuple[BaselineConfig, argparse.Namespace]:
     parser.add_argument("--max-length", type=int, default=d.max_length)
     parser.add_argument("--seed", type=int, default=d.seed)
     parser.add_argument("--min-free-vram", type=float, default=d.min_free_vram_gib)
+    parser.add_argument("--experiment-name", default=d.experiment_name)
+    parser.add_argument("--tracking-uri", help="Padrão: SQLite em saida/<nome>/mlflow.db.")
     parser.add_argument("--gpu", help="Índice da GPU (define CUDA_VISIBLE_DEVICES antes de importar o torch).")
     parser.add_argument("--dry-run", action="store_true", help="Confere o dataset e mostra a configuração, sem treinar.")
     args = parser.parse_args(argv)
@@ -171,7 +250,8 @@ def parse_config(argv=None) -> tuple[BaselineConfig, argparse.Namespace]:
         parser.error("--max-length deve ser positivo.")
     config = BaselineConfig(dataset=dataset, nome=args.nome, model_id=args.model_id,
                             max_length=args.max_length, seed=args.seed,
-                            min_free_vram_gib=args.min_free_vram)
+                            min_free_vram_gib=args.min_free_vram,
+                            experiment_name=args.experiment_name, tracking_uri=args.tracking_uri)
     return config, args
 
 

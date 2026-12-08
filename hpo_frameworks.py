@@ -134,13 +134,28 @@ def suggest_params(trial) -> dict:
 
 
 def training_kwargs(params: dict, output_dir: Path, seed: int, max_length: int) -> dict:
+    from precision import precision_kwargs
+
     return dict(
         output_dir=str(output_dir), dataset_text_field="text", max_length=max_length,
         per_device_train_batch_size=1, per_device_eval_batch_size=1, gradient_accumulation_steps=4,
-        **params, eval_strategy="epoch", save_strategy="no", optim="adamw_8bit",
-        bf16=True, fp16=False, packing=False, gradient_checkpointing=True,
+        **params, eval_strategy="epoch", save_strategy="steps", save_steps=50,
+        save_total_limit=1, optim="adamw_8bit",
+        **precision_kwargs(), packing=False, gradient_checkpointing=True,
         report_to="mlflow", seed=seed, data_seed=seed, dataset_num_proc=1, disable_tqdm=False,
     )
+
+
+def latest_checkpoint(output: Path) -> str | None:
+    checkpoints = []
+    for path in output.glob("checkpoint-*"):
+        try:
+            step = int(path.name.rsplit("-", 1)[1])
+        except (IndexError, ValueError):
+            continue
+        if (path / "trainer_state.json").is_file():
+            checkpoints.append((step, path))
+    return str(max(checkpoints)[1]) if checkpoints else None
 
 
 # ---------------------------------------------------------------- geração e métricas
@@ -206,7 +221,11 @@ def run_train_worker(config: dict) -> None:
                              train_dataset=format_dataset(train_data, tokenizer),
                              eval_dataset=format_dataset(eval_data, tokenizer), callbacks=[pruning])
         log_trial_setup(args, model)
-        result = trainer.train()
+        resume = latest_checkpoint(out)
+        if resume:
+            print(f"Retomando trial de {resume}")
+            mlflow.set_tag("resume_checkpoint", resume)
+        result = trainer.train(resume_from_checkpoint=resume)
         write_json(out / "history.json", trainer.state.log_history)
         final_eval = next((r for r in reversed(trainer.state.log_history) if "eval_loss" in r), None)
         if final_eval is None or not math.isfinite(float(final_eval["eval_loss"])):
@@ -234,6 +253,7 @@ def run_train_worker(config: dict) -> None:
 
 def run_test_worker(config: dict) -> None:
     from qwen_core import FastLanguageModel
+    from precision import precision_dtype
     import torch
     from transformers import set_seed
     import mlflow
@@ -243,7 +263,7 @@ def run_test_worker(config: dict) -> None:
                                   config["test_ratio"], config["split_seed"])
     examples = test_data.select(range(min(config["test_samples"], len(test_data))))
     model, tokenizer = FastLanguageModel.from_pretrained(
-        model_name=config["adapter_dir"], max_seq_length=config["max_length"], dtype=torch.bfloat16,
+        model_name=config["adapter_dir"], max_seq_length=config["max_length"], dtype=precision_dtype(),
         load_in_4bit=True, load_in_16bit=False, full_finetuning=False, text_only=True)
     metrics, rows = generate_and_score(model, tokenizer, examples, config["max_new_tokens"], "ROUGE teste")
     out = Path(config["output_dir"])
@@ -257,7 +277,9 @@ def run_test_worker(config: dict) -> None:
 
 def spawn_worker(mode: str, config: dict, config_path: Path, log_path: Path) -> int:
     write_json(config_path, config)
-    with log_path.open("w", encoding="utf-8") as log:
+    with log_path.open("a", encoding="utf-8") as log:
+        if log_path.stat().st_size:
+            log.write(f"\n===== reinício do worker em {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} =====\n")
         return subprocess.run([sys.executable, str(Path(__file__).resolve()), f"--{mode}-worker", str(config_path)],
                               cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=False).returncode
 
@@ -286,24 +308,39 @@ def run_sampler(name, args, optuna, mlflow, output, storage, tracking_uri, commo
     sampler_dir = output / name
     sampler_dir.mkdir(exist_ok=True)
     started = time.perf_counter()
-    with mlflow.start_run(run_name=name, nested=True) as sampler_run:
+    run_id_file = sampler_dir / "mlflow_run_id.txt"
+    run_id = run_id_file.read_text(encoding="utf-8").strip() if run_id_file.is_file() else None
+    try:
+        sampler_context = (mlflow.start_run(run_id=run_id, run_name=name, nested=True) if run_id else
+                           mlflow.start_run(run_name=name, nested=True))
+    except Exception as error:
+        print(f"Aviso: não foi possível reabrir a run MLflow {run_id}: {error}")
+        sampler_context = mlflow.start_run(run_name=name, nested=True)
+    with sampler_context as sampler_run:
+        run_id_file.write_text(sampler_run.info.run_id, encoding="utf-8")
         mlflow.set_tags({"otimizador": name, "comparacao": args.nome})
 
         def objective(trial):
             params = suggest_params(trial)
-            trial_dir = sampler_dir / f"trial_{trial.number:04d}"
-            trial_dir.mkdir(exist_ok=False)
-            with mlflow.start_run(run_name=f"{name}_trial_{trial.number:04d}", nested=True) as run:
+            attrs = trial.user_attrs
+            trial_dir = Path(attrs.get("output_dir") or sampler_dir / f"trial_{trial.number:04d}")
+            trial_dir.mkdir(exist_ok=True)
+            run_id = attrs.get("mlflow_run_id")
+            run_context = (mlflow.start_run(run_id=run_id, nested=True) if run_id else
+                           mlflow.start_run(run_name=f"{name}_trial_{trial.number:04d}", nested=True))
+            with run_context as run:
                 trial.set_user_attr("mlflow_run_id", run.info.run_id)
                 trial.set_user_attr("output_dir", str(trial_dir))
                 mlflow.set_tags({"otimizador": name, "optuna_trial": trial.number, "model_id": args.model_id})
-                config = common | dict(params=params, output_dir=str(trial_dir), run_id=run.info.run_id,
-                                       study_name=study_name, trial_id=trial._trial_id)
-                code = spawn_worker("train", config, trial_dir / "trial_config.json", trial_dir / "worker.log")
-                mlflow.log_artifact(str(trial_dir / "worker.log"))
-                if code:
-                    raise TrialExecutionError(f"Trial {trial.number} falhou. Veja {trial_dir / 'worker.log'}")
-                result = json.loads((trial_dir / "result.json").read_text(encoding="utf-8"))
+                result_path = trial_dir / "result.json"
+                if not result_path.exists():
+                    config = common | dict(params=params, output_dir=str(trial_dir), run_id=run.info.run_id,
+                                           study_name=study_name, trial_id=trial._trial_id)
+                    code = spawn_worker("train", config, trial_dir / "trial_config.json", trial_dir / "worker.log")
+                    mlflow.log_artifact(str(trial_dir / "worker.log"))
+                    if code:
+                        raise TrialExecutionError(f"Trial {trial.number} falhou. Veja {trial_dir / 'worker.log'}")
+                result = json.loads(result_path.read_text(encoding="utf-8"))
                 trial.set_user_attr("final_eval_loss", result["final_eval_loss"])
                 if result.get("pruned"):
                     raise optuna.TrialPruned(f"Podado na época {result['pruned_at_epoch']}")
@@ -314,6 +351,22 @@ def run_sampler(name, args, optuna, mlflow, output, storage, tracking_uri, commo
                     raise TrialExecutionError("ROUGE-L não finita.")
                 return value
 
+        def recover_interrupted_trials():
+            states = optuna.trial.TrialState
+            for frozen in [t for t in study.trials if t.state == states.RUNNING]:
+                print(f"Retomando trial interrompido {frozen.number} de {name}")
+                trial = optuna.trial.Trial(study, frozen._trial_id)
+                try:
+                    value = objective(trial)
+                except optuna.TrialPruned:
+                    study.tell(trial, state=states.PRUNED)
+                except Exception as error:
+                    print(f"Trial {frozen.number} falhou na retomada: {error}")
+                    study.tell(trial, state=states.FAIL)
+                else:
+                    study.tell(trial, value)
+
+        recover_interrupted_trials()
         done = sum(t.state.is_finished() for t in study.trials)
         remaining = max(0, args.n_trials - done)
         study.optimize(objective, n_trials=remaining, n_jobs=1, catch=(TrialExecutionError,))
@@ -474,7 +527,16 @@ def main(argv=None) -> None:
                   max_new_tokens=args.max_new_tokens, rouge_samples=args.rouge_samples,
                   test_samples=args.test_samples, pruner=args.pruner, storage=storage, tracking_uri=tracking_uri)
     summaries = []
-    with mlflow.start_run(run_name=args.nome):
+    parent_run_id_file = output / "mlflow_run_id.txt"
+    parent_run_id = parent_run_id_file.read_text(encoding="utf-8").strip() if parent_run_id_file.is_file() else None
+    try:
+        parent_context = (mlflow.start_run(run_id=parent_run_id, run_name=args.nome) if parent_run_id else
+                          mlflow.start_run(run_name=args.nome))
+    except Exception as error:
+        print(f"Aviso: não foi possível reabrir a run MLflow {parent_run_id}: {error}")
+        parent_context = mlflow.start_run(run_name=args.nome)
+    with parent_context as parent_run:
+        parent_run_id_file.write_text(parent_run.info.run_id, encoding="utf-8")
         mlflow.log_dict(spec, "study_config.json")
         mlflow.log_params({"otimizadores": ",".join(args.sampler_list), "n_trials": args.n_trials,
                            "pruner": args.pruner, "max_length": args.max_length})

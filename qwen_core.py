@@ -1,11 +1,12 @@
 """Carregamento do Qwen 3.5 e geração de respostas com Unsloth."""
 
 # Unsloth precisa ser importado antes de torch, transformers, peft e trl.
-from unsloth import FastLanguageModel, is_bfloat16_supported
+from unsloth import FastLanguageModel
 
 import torch
 
 from data_clean import make_messages
+from precision import precision_dtype, precision_kwargs, use_bfloat16
 
 
 def _ensure_generation_architecture(model) -> None:
@@ -25,13 +26,11 @@ def _ensure_generation_architecture(model) -> None:
 def load_model(model_name: str, max_length: int, seed: int):
     if not torch.cuda.is_available():
         raise RuntimeError("Este treino requer uma GPU NVIDIA com CUDA.")
-    if not is_bfloat16_supported():
-        raise RuntimeError("Esta configuração requer uma GPU com suporte a BF16.")
 
     model, tokenizer = FastLanguageModel.from_pretrained(
         model_name=model_name,
         max_seq_length=max_length,
-        dtype=torch.bfloat16,
+        dtype=precision_dtype(),
         load_in_4bit=True,
         load_in_16bit=False,
         full_finetuning=False,

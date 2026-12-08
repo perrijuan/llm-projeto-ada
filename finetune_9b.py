@@ -51,13 +51,15 @@ class FineTuneConfig:
     min_free_vram_gib: float = 12.0  # estimativa para 9B em 4 bits + LoRA + ativações (contexto 768)
 
     def sft_kwargs(self, max_length: int) -> dict:
+        from precision import precision_kwargs
+
         return dict(
             output_dir=str(self.output_dir), dataset_text_field="text", max_length=max_length,
             per_device_train_batch_size=1, per_device_eval_batch_size=1, gradient_accumulation_steps=4,
             num_train_epochs=self.epochs, learning_rate=self.learning_rate, warmup_ratio=self.warmup_ratio,
             lr_scheduler_type=self.lr_scheduler_type, weight_decay=self.weight_decay,
             logging_steps=5, eval_strategy="epoch", save_strategy="no", optim="adamw_8bit",
-            bf16=True, fp16=False, packing=False, gradient_checkpointing=True,
+            **precision_kwargs(), packing=False, gradient_checkpointing=True,
             report_to="none", seed=self.seed, data_seed=self.seed, dataset_num_proc=1,
         )
 
@@ -71,7 +73,7 @@ class InsufficientVramError(RuntimeError):
 
 
 class GpuGuard:
-    """Confere CUDA, BF16 e memória livre antes de carregar o modelo."""
+    """Confere CUDA e memória livre antes de carregar o modelo."""
 
     def __init__(self, min_free_gib: float, torch_module=None):
         self.min_free_gib = min_free_gib
@@ -91,8 +93,6 @@ class GpuGuard:
     def check(self) -> None:
         if not self.torch.cuda.is_available():
             raise RuntimeError("Este treino requer uma GPU NVIDIA com CUDA.")
-        if not self.torch.cuda.is_bf16_supported():
-            raise RuntimeError("Esta configuração requer uma GPU com suporte a BF16.")
         free, total = self.free_and_total_gib()
         print(f"VRAM livre: {free:.1f} de {total:.1f} GiB (mínimo pedido: {self.min_free_gib:.1f} GiB).")
         if free < self.min_free_gib:

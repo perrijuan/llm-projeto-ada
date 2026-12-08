@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+
+mkdir -p resultados_mcs2/baseline-mcs2 resultados_mcs2/cmp-mcs2 resultados_mcs2/logs
+
+sync_once() {
+    [ ! -d saida/baseline-mcs2 ] || rsync -a --exclude 'checkpoint-*/' saida/baseline-mcs2/ resultados_mcs2/baseline-mcs2/ 2>/dev/null || true
+    [ ! -d saida/cmp-mcs2 ] || rsync -a --exclude 'checkpoint-*/' saida/cmp-mcs2/ resultados_mcs2/cmp-mcs2/ 2>/dev/null || true
+    [ ! -d logs ] || rsync -a logs/ resultados_mcs2/logs/ 2>/dev/null || true
+}
+
+if [ "${1:-}" = "--once" ]; then
+    sync_once
+    exit 0
+fi
+
+while true; do
+    sync_once
+    sleep 60
+done

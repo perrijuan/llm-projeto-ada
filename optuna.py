@@ -75,12 +75,14 @@ def experiment_spec(seed, tune_logging, extended, model_id=MODEL_ID):
 
 
 def training_kwargs(params, output_dir, seed):
+    from precision import precision_kwargs
+
     return dict(
         output_dir=str(output_dir), dataset_text_field="text", max_length=MAX_LENGTH,
         per_device_train_batch_size=1, per_device_eval_batch_size=1,
         gradient_accumulation_steps=4, **params,
         eval_strategy="epoch", save_strategy="no", optim="adamw_8bit",
-        bf16=True, fp16=False, packing=False, gradient_checkpointing=True,
+        **precision_kwargs(), packing=False, gradient_checkpointing=True,
         report_to="mlflow", seed=seed, data_seed=seed, dataset_num_proc=1,
     )
 
