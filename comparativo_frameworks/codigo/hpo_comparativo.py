@@ -374,8 +374,9 @@ def run_ray(model_id: str, args, framework_dir: Path, common: dict, parent_run_i
         "_static_json": json.dumps(static),
     }
     if not ray.is_initialized():
+        pythonpath = os.pathsep.join((str(SRC), str(ROOT)))
         ray.init(include_dashboard=False, log_to_driver=False, ignore_reinit_error=True,
-                 runtime_env={"env_vars": {"PYTHONPATH": str(ROOT)}})
+                 runtime_env={"env_vars": {"PYTHONPATH": pythonpath}})
     storage_root = framework_dir / "ray_results"
     storage_root.mkdir(parents=True, exist_ok=True)
     experiment_name = f"{args.nome}-{model_tag(model_id)}-ray"
