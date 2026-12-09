@@ -12,6 +12,21 @@ Este pacote roda um HPO comparativo separado do treinamento atual. Ele:
 
 Observação de comparação: Optuna e Hyperopt usam TPE; Ray Tune usa o gerador padrão de busca aleatória (`BasicVariantGenerator`). Todos usam o mesmo espaço de busca, split, orçamento de trials, seed base e métricas.
 
+## Estrutura
+
+```text
+comparativo_frameworks/
+├── README.md
+├── codigo/
+│   └── hpo_comparativo.py
+├── dependencias/
+│   └── requirements.txt
+├── scripts/
+│   └── rodar_comparativo.sh
+├── dados_multiclinsum2/   # criado em runtime; zip + xlsx
+└── saida/                 # criado em runtime; MLflow, adapters, CSV e plots
+```
+
 ## 1. Preparar ambiente na RTX 5080
 
 Na raiz do repositório:
@@ -25,7 +40,7 @@ python -m pip install -U pip
 python -m pip install -U torch torchvision --index-url https://download.pytorch.org/whl/cu130
 python -m pip install -U -r requirements.txt
 python -m pip install -U -r requirements-hpo.txt
-python -m pip install -U -r comparativo_frameworks/requirements.txt
+python -m pip install -U -r comparativo_frameworks/dependencias/requirements.txt
 ```
 
 Se o projeto já tiver `.venv`, basta instalar os dois arquivos de requirements dentro dele.
@@ -36,7 +51,7 @@ Este smoke test cria resultados sintéticos e valida Optuna, Hyperopt, Ray Tune,
 
 ```bash
 cd comparativo_frameworks
-HPO_COMPARATIVO_FAKE_WORKER=1 ./rodar_comparativo.sh \
+HPO_COMPARATIVO_FAKE_WORKER=1 ./scripts/rodar_comparativo.sh \
   --dataset ../dataset/multiclinsum2.xlsx \
   --nome smoke-frameworks --n-trials 1 --skip-test
 ```
@@ -47,13 +62,13 @@ Se `../dataset/multiclinsum2.xlsx` não existir, omita `--dataset` e o script ba
 
 ```bash
 cd comparativo_frameworks
-./rodar_comparativo.sh --nome cmp-frameworks-mcs2 --max-length 2048
+./scripts/rodar_comparativo.sh --nome cmp-frameworks-mcs2 --max-length 2048
 ```
 
 O padrão é 12 trials por framework por modelo: 3 frameworks × 2 modelos × 12 = 72 trials. Mesmo na RTX 5080 isso pode levar dias. Para uma primeira execução menor:
 
 ```bash
-./rodar_comparativo.sh --nome cmp-frameworks-mcs2 --max-length 2048 --n-trials 4
+./scripts/rodar_comparativo.sh --nome cmp-frameworks-mcs2 --max-length 2048 --n-trials 4
 ```
 
 Para retomar após interrupção, repita exatamente o mesmo comando e o mesmo `--nome`. O Optuna usa SQLite, o Hyperopt salva `hyperopt_trials.pkl`, o Ray Tune salva `ray_results/`, e os trials de treino retomam checkpoints do Trainer.

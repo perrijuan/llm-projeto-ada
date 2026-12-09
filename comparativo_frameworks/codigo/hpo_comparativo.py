@@ -10,8 +10,8 @@ Métricas de validação/teste:
   TPOT e tokens/s (média, P50 e P95).
 
 Exemplo:
-    python hpo_comparativo.py --nome cmp-frameworks-mcs2 --max-length 2048 --dry-run
-    python hpo_comparativo.py --nome cmp-frameworks-mcs2 --max-length 2048
+    python codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2 --max-length 2048 --dry-run
+    python codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2 --max-length 2048
 
 Para retomar, rode o mesmo comando com o mesmo --nome. Trials concluídos são
 reutilizados; trials interrompidos continuam dos checkpoints do Trainer.
@@ -31,7 +31,7 @@ import subprocess
 import sys
 import time
 
-PACKAGE_DIR = Path(__file__).resolve().parent
+PACKAGE_DIR = Path(__file__).resolve().parents[1]
 ROOT = PACKAGE_DIR.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
