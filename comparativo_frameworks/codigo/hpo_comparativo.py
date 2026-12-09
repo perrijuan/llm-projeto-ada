@@ -37,6 +37,9 @@ SRC = ROOT / "src"
 for import_path in (SRC, ROOT):
     if str(import_path) not in sys.path:
         sys.path.insert(0, str(import_path))
+if not (SRC / "ada_llm" / "__init__.py").is_file():
+    sys.exit(f"Falta o pacote ada_llm em {SRC / 'ada_llm'}. O comparativo depende dele: "
+             "use o repositório inteiro (ZIP da branch ou git clone), não só a pasta comparativo_frameworks.")
 
 OFFLINE_ENV = {
     "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1",
