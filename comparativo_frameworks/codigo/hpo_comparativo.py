@@ -32,14 +32,17 @@ import sys
 import time
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
-ROOT = PACKAGE_DIR.parent
+# Teste isolado: o ada_llm vem embutido em comparativo_frameworks/src/ada_llm,
+# então esta pasta roda sozinha, sem o resto do repositório e sem pip install -e.
+ROOT = PACKAGE_DIR
 SRC = ROOT / "src"
 for import_path in (SRC, ROOT):
-    if str(import_path) not in sys.path:
-        sys.path.insert(0, str(import_path))
+    if str(import_path) in sys.path:
+        sys.path.remove(str(import_path))
+    sys.path.insert(0, str(import_path))
+sys.path.remove(str(SRC)); sys.path.insert(0, str(SRC))  # a cópia embutida vence qualquer ada_llm instalado
 if not (SRC / "ada_llm" / "__init__.py").is_file():
-    sys.exit(f"Falta o pacote ada_llm em {SRC / 'ada_llm'}. O comparativo depende dele: "
-             "use o repositório inteiro (ZIP da branch ou git clone), não só a pasta comparativo_frameworks.")
+    sys.exit(f"Falta a cópia embutida do ada_llm em {SRC / 'ada_llm'}. Baixe de novo a pasta comparativo_frameworks inteira.")
 
 OFFLINE_ENV = {
     "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1",
