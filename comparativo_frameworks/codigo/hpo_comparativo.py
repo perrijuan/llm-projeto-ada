@@ -172,7 +172,13 @@ def run_trial(framework: str, model_id: str, trial_label: str, params: dict, fra
             if (trial_dir / "worker.log").is_file():
                 mlflow.log_artifact(str(trial_dir / "worker.log"))
             if code and not result_path.exists():
-                raise RuntimeError(f"Trial {trial_label} falhou; veja {trial_dir / 'worker.log'}")
+                log_file = trial_dir / "worker.log"
+                tail = ""
+                if log_file.is_file():
+                    lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                    tail = "\n".join(lines[-25:])
+                    print(f"\n----- fim do worker.log do trial {trial_label} -----\n{tail}\n-----", flush=True)
+                raise RuntimeError(f"Trial {trial_label} falhou (código {code}); veja {log_file}\n{tail}")
         if not (trial_dir / "mlflow_artifacts.done").exists():
             ensure_trial_artifacts_logged(trial_dir)
         return json.loads(result_path.read_text(encoding="utf-8"))
