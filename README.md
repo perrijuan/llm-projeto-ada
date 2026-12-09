@@ -97,10 +97,24 @@ Token-F1, Exact Match, TTFT, TTLT, TPOT e tokens/s no MLflow.
 
 ```bash
 cd comparativo_frameworks
-./scripts/rodar_comparativo.sh --nome cmp-frameworks-mcs2 --max-length 2048
+./scripts/rodar_comparativo.sh --nome cmp-frameworks-mcs2-e3 --max-length 2048
 ```
 
-Veja [comparativo_frameworks/README.md](comparativo_frameworks/README.md).
+### Windows PowerShell
+
+No Windows, não use o script `.sh`: rode o Python diretamente na raiz do repositório.
+Exemplo mínimo depois de ativar o ambiente e instalar as dependências:
+
+```powershell
+conda activate perri_dl
+cd "C:\caminho\para\llm-projeto-ada-teste-hyperparametros-perri"
+ray stop --force
+python comparativo_frameworks\codigo\hpo_comparativo.py --nome cmp-frameworks-mcs2-e3 --max-length 2048 --online --n-trials 1
+```
+
+A sequência completa — instalação, download dos modelos/dataset, teste curto,
+execução completa e MLflow — está em
+[comparativo_frameworks/README.md](comparativo_frameworks/README.md#comandos-completos-no-windows-powershell).
 
 ## MLflow e artefatos
 
