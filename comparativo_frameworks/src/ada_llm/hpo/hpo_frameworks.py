@@ -47,24 +47,36 @@ SAMPLERS = ("random", "tpe", "gp", "hebo")
 PRUNERS = ("asha", "median", "none")
 
 
-def _load_project_optuna():
-    """Carrega o optuna.py do projeto pelo caminho (o nome colide com o pacote)."""
-    spec = importlib.util.spec_from_file_location("ada_optuna_projeto", ROOT / "src" / "ada_llm" / "hpo" / "optuna.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+# Definições próprias do comparativo: não carrega mais o hpo/optuna.py do projeto original.
+PKG_DIR = Path(__file__).resolve().parents[1]   # pasta ada_llm em uso (embutida ou cópia do Ray)
+SEARCH_SPACE = {
+    "num_train_epochs": [1, 2, 3, 4, 5],
+    "learning_rate": {"low": 5e-5, "high": 3e-4, "log": True},
+    "warmup_ratio": [0.0, 0.03, 0.05, 0.1],
+}
+BASELINE = {"num_train_epochs": 1, "learning_rate": 1e-4, "warmup_ratio": 0.05}  # primeiro trial de todo otimizador
 
 
-_projeto = _load_project_optuna()
-SEARCH_SPACE = _projeto.SEARCH_SPACE      # mesmo espaço do optuna.py
-BASELINE = _projeto.BASELINE              # primeiro trial de todo otimizador
-import_optuna = _projeto.import_optuna
-write_json = _projeto.write_json
+def import_optuna():
+    """Importa o pacote Optuna instalado, ignorando qualquer arquivo optuna.py local."""
+    previous = sys.path[:]
+    try:
+        sys.path[:] = [p for p in previous if not (Path(p or os.getcwd()) / "optuna.py").is_file()]
+        package = importlib.import_module("optuna")
+    finally:
+        sys.path[:] = previous
+    if not hasattr(package, "create_study"):
+        raise ImportError("O pacote Optuna foi ocultado por outro arquivo optuna.py.")
+    return package
+
+
+def write_json(path, data):
+    Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
 def worker_env():
     env = dict(os.environ)
-    src = str(ROOT / "src")
+    src = str(PKG_DIR.parent)
     env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     return env
 
@@ -415,8 +427,8 @@ def spawn_worker(mode: str, config: dict, config_path: Path, log_path: Path) -> 
 # ---------------------------------------------------------------- controlador
 
 def experiment_spec(args, dataset: Path) -> dict:
-    files = [ROOT / "src" / "ada_llm" / "data" / "data_clean.py", ROOT / "src" / "ada_llm" / "models" / "qwen_core.py", ROOT / "src" / "ada_llm" / "evaluation" / "metricas_texto.py",
-             ROOT / "src" / "ada_llm" / "models" / "precision.py", ROOT / "src" / "ada_llm" / "tracking" / "mlflow_tracking.py", Path(__file__)]
+    files = [PKG_DIR / "data" / "data_clean.py", PKG_DIR / "models" / "qwen_core.py", PKG_DIR / "evaluation" / "metricas_texto.py",
+             PKG_DIR / "models" / "precision.py", PKG_DIR / "tracking" / "mlflow_tracking.py", Path(__file__)]
     return {
         "schema_version": 1, "dataset": str(dataset), "dataset_sha256": sha256(dataset),
         "model_id": args.model_id, "max_length": args.max_length, "eval_ratio": args.eval_ratio,
