@@ -29,6 +29,47 @@ comparativo_frameworks/
 └── saida/                 # criado em runtime; MLflow, adapters, CSV e plots
 ```
 
+
+## Comandos completos no Windows PowerShell
+
+Ajuste apenas o `cd` para a pasta onde está o repositório/ZIP da branch `teste-hyperparametros-perri`:
+
+```powershell
+# 1) Entrar na pasta e ativar o ambiente
+cd "C:\Users\Professor\Desktop\perri\teste 9-12-26\llm-projeto-ada-teste-hyperparametros-perri"
+conda activate perri_dl
+
+# 2) Atualizar a branch (somente se for clone git; se for ZIP, baixe a branch de novo)
+git pull origin teste-hyperparametros-perri
+
+# 3) Instalar/atualizar dependências (não precisa pip install -e .)
+python -m pip install -U pip
+python -m pip install -U torch torchvision --index-url https://download.pytorch.org/whl/cu130
+python -m pip install -U -r comparativo_frameworks\dependencias\requirements.txt
+
+# 4) Baixar os modelos para o cache do Hugging Face (uma vez, com internet)
+python -c "from huggingface_hub import snapshot_download as d; [d(m) for m in ['unsloth/Qwen3.5-9B','unsloth/Qwen3.5-4B']]"
+
+# 5) Baixar/converter o MultiClinSum2 em comparativo_frameworks\dados_multiclinsum2 (uma vez)
+python comparativo_frameworks\codigo\hpo_comparativo.py --online --dry-run
+
+# 6) Encerrar restos de execuções antigas do Ray
+ray stop --force
+
+# 7) Teste real curto: 1 trial por framework por modelo (6 trials no total)
+python comparativo_frameworks\codigo\hpo_comparativo.py --nome cmp-frameworks-mcs2-e3 --max-length 2048 --online --n-trials 1
+
+# 8) Execução completa: 12 trials por framework por modelo (72 trials no total)
+python comparativo_frameworks\codigo\hpo_comparativo.py --nome cmp-frameworks-mcs2-e3 --max-length 2048 --online
+
+# 9) Abrir o MLflow em outro PowerShell, com o mesmo ambiente ativo
+conda activate perri_dl
+cd "C:\Users\Professor\Desktop\perri\teste 9-12-26\llm-projeto-ada-teste-hyperparametros-perri"
+mlflow ui --backend-store-uri sqlite:///comparativo_frameworks/saida/cmp-frameworks-mcs2-e3/mlflow.db --port 5001
+```
+
+Depois que modelos e dataset já estiverem no cache, `--online` pode ser removido. Para retomar uma execução interrompida, repita exatamente o mesmo comando do passo 7 ou 8 com o mesmo `--nome`.
+
 ## 1. Preparar ambiente na RTX 5080
 
 Na raiz do repositório:
