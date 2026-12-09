@@ -1,5 +1,18 @@
-# Dependências extras do comparativo Optuna × Hyperopt × Ray Tune.
-# Antes instale as dependências normais do projeto na raiz do repositório.
+# Dependências do comparativo autônomo Optuna × Hyperopt × Ray Tune.
+# Instale antes o PyTorch com o build CUDA compatível com a sua GPU/driver.
+unsloth
+unsloth_zoo
+transformers>=5.2.0,<6
+trl>=0.24.0,<1
+datasets>=4.3.0,<5
+accelerate
+peft
+bitsandbytes
+sentencepiece
+pillow
+openpyxl>=3.1,<4
+requests
+optuna>=4.3,<6
 hyperopt>=0.2.7,<0.3
 setuptools<81
 ray[tune]>=2.9,<3

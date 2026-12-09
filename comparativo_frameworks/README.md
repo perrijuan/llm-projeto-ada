@@ -6,11 +6,13 @@ Este pacote roda um HPO comparativo separado do treinamento atual. Ele:
 - converte para `dados_multiclinsum2/multiclinsum2.xlsx`;
 - compara `unsloth/Qwen3.5-9B` e `unsloth/Qwen3.5-4B`;
 - executa Optuna, Hyperopt e Ray Tune sequencialmente, um trial por vez;
+- usa exatamente 3 épocas de treino em todos os trials/frameworks;
+- busca apenas `learning_rate` e `warmup_ratio`;
 - usa ROUGE-L de validação como objetivo;
 - registra ROUGE-1/2/L, Token-F1, Exact Match, TTFT, TTLT/tempo total, TPOT e tokens/s no MLflow;
 - grava tudo em `saida/<nome>/` dentro desta pasta.
 
-Observação de comparação: Optuna e Hyperopt usam TPE; Ray Tune usa o gerador padrão de busca aleatória (`BasicVariantGenerator`). Todos usam o mesmo espaço de busca, split, orçamento de trials, seed base e métricas.
+Observação de comparação: Optuna e Hyperopt usam TPE; Ray Tune usa o gerador padrão de busca aleatória (`BasicVariantGenerator`). Todos usam o mesmo espaço de busca, split, 3 épocas fixas, orçamento de trials, seed base e métricas. O script é autônomo e não depende do pacote `ada_llm` nem de instalação editável do repositório.
 
 ## Estrutura
 
@@ -38,13 +40,10 @@ python -m pip install -U pip
 
 # RTX 5080 é Blackwell; use build CUDA recente compatível com o driver.
 python -m pip install -U torch torchvision --index-url https://download.pytorch.org/whl/cu130
-python -m pip install -U -r requirements/base.txt
-python -m pip install -U -r requirements/hpo.txt
 python -m pip install -U -r comparativo_frameworks/dependencias/requirements.txt
-python -m pip install -e . --no-deps
 ```
 
-Se o projeto já tiver `.venv`, basta instalar os dois arquivos de requirements dentro dele.
+Se o projeto já tiver `.venv`, basta instalar `comparativo_frameworks/dependencias/requirements.txt` dentro dele.
 
 ## 2. Teste rápido sem GPU/treino
 
@@ -65,39 +64,40 @@ Linux/macOS/Git Bash:
 
 ```bash
 cd comparativo_frameworks
-./scripts/rodar_comparativo.sh --nome cmp-frameworks-mcs2 --max-length 2048
+./scripts/rodar_comparativo.sh --nome cmp-frameworks-mcs2-e3 --max-length 2048
 ```
 
 Windows PowerShell (na raiz do repositório, com o env ativo):
 
 ```powershell
-python -m pip install -e . --no-deps
-python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2 --max-length 2048
+python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2-e3 --max-length 2048
 ```
 
 O padrão é 12 trials por framework por modelo: 3 frameworks × 2 modelos × 12 = 72 trials. Mesmo na RTX 5080 isso pode levar dias. Para uma primeira execução menor:
 
 ```bash
-./scripts/rodar_comparativo.sh --nome cmp-frameworks-mcs2 --max-length 2048 --n-trials 4
+./scripts/rodar_comparativo.sh --nome cmp-frameworks-mcs2-e3 --max-length 2048 --n-trials 4
 ```
 
 No Windows PowerShell, o equivalente é:
 
 ```powershell
-python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2 --max-length 2048 --n-trials 4
+python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2-e3 --max-length 2048 --n-trials 4
 ```
+
+Importante: como a configuração agora fixa 3 épocas, não reutilize uma pasta/`--nome` de execução antiga com épocas variáveis; o script bloqueia essa mistura. Use `cmp-frameworks-mcs2-e3` ou outro nome novo.
 
 Para retomar após interrupção, repita exatamente o mesmo comando e o mesmo `--nome`. O Optuna usa SQLite, o Hyperopt salva `hyperopt_trials.pkl`, o Ray Tune salva `ray_results/`, e os trials de treino retomam checkpoints do Trainer.
 
 ### 3.1 Sem internet (padrão)
 
-O comparativo roda **offline por padrão**. Para baixar modelos ou o dataset, rode uma vez com `--online`.
+O comparativo roda **offline por padrão**: usa somente modelos já presentes no cache do Hugging Face e dataset local. Na primeira preparação com internet, rode os downloads uma vez com `--online` ou baixe os modelos manualmente.
 
-Com internet, uma vez (na mesma máquina ou noutra, depois copie as pastas):
+Com internet, uma vez:
 
 ```powershell
-# pacotes: instale depois com pip install --no-index --find-links C:\wheels -r ...
-python -m pip download -r requirements/base.txt -r requirements/hpo.txt -r comparativo_frameworks/dependencias/requirements.txt -d C:\wheels
+# pacotes, se precisar preparar outra máquina sem internet
+python -m pip download -r comparativo_frameworks/dependencias/requirements.txt -d C:\wheels
 # modelos no cache do Hugging Face (%USERPROFILE%\.cache\huggingface)
 python -c "from huggingface_hub import snapshot_download as d; [d(m) for m in ['unsloth/Qwen3.5-9B','unsloth/Qwen3.5-4B']]"
 # dataset em comparativo_frameworks/dados_multiclinsum2
@@ -108,23 +108,25 @@ Sem internet:
 
 ```powershell
 ray stop --force
-python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2 --max-length 2048
+python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2-e3 --max-length 2048
 ```
 
-O modo offline liga `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, `HF_DATASETS_OFFLINE`, desliga a telemetria do Ray e do Hugging Face e repassa tudo aos trials do Ray Tune, do Optuna e do Hyperopt. Se o dataset não estiver na pasta, o script para com uma mensagem em vez de tentar baixar.
+O modo offline liga `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, `HF_DATASETS_OFFLINE`, desliga a telemetria do Ray/Hugging Face e repassa essas variáveis aos trials. Se o dataset não estiver na pasta, o script para com uma mensagem em vez de tentar baixar.
 
 ### 3.2 Windows (PowerShell) passo a passo
 
 Tudo na raiz do repositório, no Anaconda PowerShell Prompt (ou PowerShell com conda).
 
-**1. Ativar o env e instalar o projeto (uma vez por pasta nova ou ZIP novo)**
+**1. Ativar o env e instalar dependências (uma vez por pasta nova ou ZIP novo)**
 
 ```powershell
 conda activate perri_dl
 cd "C:\caminho\llm-projeto-ada-teste-hyperparametros-perri"
-python -m pip install -e . --no-deps
-python -c "import ada_llm; print(ada_llm.__file__)"   # deve mostrar ...\src\ada_llm\__init__.py
+python -m pip install -U torch torchvision --index-url https://download.pytorch.org/whl/cu130
+python -m pip install -U -r comparativo_frameworks/dependencias/requirements.txt
 ```
+
+Não é necessário `pip install -e .`; o comparativo é autônomo e não importa `ada_llm`.
 
 **2. Preparar modelos e dataset (uma vez, com internet)**
 
@@ -137,7 +139,7 @@ python comparativo_frameworks/codigo/hpo_comparativo.py --online --dry-run
 
 ```powershell
 ray stop --force
-python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2 --max-length 2048
+python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2-e3 --max-length 2048
 ```
 
 Teste curto: acrescente `--n-trials 1`. Só um framework: `--frameworks ray` (ou `optuna`, `hyperopt`). Escolher GPU: `--gpu 0`.
@@ -147,7 +149,7 @@ Teste curto: acrescente `--n-trials 1`. Só um framework: `--frameworks ray` (ou
 **5. Ver no MLflow**
 
 ```powershell
-mlflow ui --backend-store-uri sqlite:///comparativo_frameworks/saida/cmp-frameworks-mcs2/mlflow.db --port 5001
+mlflow ui --backend-store-uri sqlite:///comparativo_frameworks/saida/cmp-frameworks-mcs2-e3/mlflow.db --port 5001
 ```
 
 Abra http://127.0.0.1:5001.
@@ -157,15 +159,15 @@ Abra http://127.0.0.1:5001.
 | Opção | O que faz |
 |---|---|
 | (nenhuma) | Offline: usa só modelos do cache do Hugging Face e dataset local; desliga estatísticas do Unsloth e telemetria do Ray/HF. |
-| `--online` | Permite baixar modelos, dataset e pacotes. |
-| `--offline` | Igual ao padrão (mantida por compatibilidade). |
+| `--online` | Permite baixar modelos e dataset. |
+| `--offline` | Igual ao padrão (explícito). |
 
 **Erros comuns**
 
 | Erro | Solução |
 |---|---|
-| `No module named 'ada_llm'` | Rode o passo 1 (`pip install -e . --no-deps`) e `ray stop --force`. |
-| Modelo não encontrado / `LocalEntryNotFoundError` | Modelo fora do cache: rode o passo 2 com internet. |
+| `No module named 'ada_llm'` | Você está rodando uma cópia antiga; baixe/atualize esta branch. O script atual não importa `ada_llm`. |
+| Modelo não encontrado / `LocalEntryNotFoundError` | Modelo fora do cache: rode o passo 2 com internet ou execute o treino uma vez com `--online`. |
 | `Modo offline: coloque ... multiclinsum2.xlsx` | Dataset ausente: rode `--online --dry-run` com internet ou passe `--dataset C:\...\multiclinsum2.xlsx`. |
 
 ## 4. Acompanhar
@@ -174,7 +176,7 @@ O terminal mostra barras `tqdm` com modelo e framework, por exemplo `Qwen3.5-9B 
 
 ```bash
 cd comparativo_frameworks
-../.venv/bin/mlflow ui --backend-store-uri sqlite:///saida/cmp-frameworks-mcs2/mlflow.db --port 5001
+../.venv/bin/mlflow ui --backend-store-uri sqlite:///saida/cmp-frameworks-mcs2-e3/mlflow.db --port 5001
 ```
 
 Arquivos principais:
