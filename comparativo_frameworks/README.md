@@ -89,7 +89,9 @@ python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mc
 
 Para retomar após interrupção, repita exatamente o mesmo comando e o mesmo `--nome`. O Optuna usa SQLite, o Hyperopt salva `hyperopt_trials.pkl`, o Ray Tune salva `ray_results/`, e os trials de treino retomam checkpoints do Trainer.
 
-### 3.1 Sem internet (`--offline`)
+### 3.1 Sem internet (padrão)
+
+O comparativo roda **offline por padrão**. Para baixar modelos ou o dataset, rode uma vez com `--online`.
 
 Com internet, uma vez (na mesma máquina ou noutra, depois copie as pastas):
 
@@ -99,17 +101,17 @@ python -m pip download -r requirements/base.txt -r requirements/hpo.txt -r compa
 # modelos no cache do Hugging Face (%USERPROFILE%\.cache\huggingface)
 python -c "from huggingface_hub import snapshot_download as d; [d(m) for m in ['unsloth/Qwen3.5-9B','unsloth/Qwen3.5-4B']]"
 # dataset em comparativo_frameworks/dados_multiclinsum2
-python comparativo_frameworks/codigo/hpo_comparativo.py --dry-run
+python comparativo_frameworks/codigo/hpo_comparativo.py --online --dry-run
 ```
 
 Sem internet:
 
 ```powershell
 ray stop --force
-python comparativo_frameworks/codigo/hpo_comparativo.py --offline --nome cmp-frameworks-mcs2 --max-length 2048
+python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2 --max-length 2048
 ```
 
-`--offline` liga `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, `HF_DATASETS_OFFLINE`, desliga a telemetria do Ray e do Hugging Face e repassa tudo aos trials do Ray Tune, do Optuna e do Hyperopt. Se o dataset não estiver na pasta, o script para com uma mensagem em vez de tentar baixar.
+O modo offline liga `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, `HF_DATASETS_OFFLINE`, desliga a telemetria do Ray e do Hugging Face e repassa tudo aos trials do Ray Tune, do Optuna e do Hyperopt. Se o dataset não estiver na pasta, o script para com uma mensagem em vez de tentar baixar.
 
 ## 4. Acompanhar
 

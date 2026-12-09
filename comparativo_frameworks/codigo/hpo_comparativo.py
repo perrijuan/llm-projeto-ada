@@ -38,6 +38,15 @@ for import_path in (SRC, ROOT):
     if str(import_path) not in sys.path:
         sys.path.insert(0, str(import_path))
 
+OFFLINE_ENV = {
+    "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1",
+    "HF_HUB_DISABLE_TELEMETRY": "1", "DO_NOT_TRACK": "1", "UNSLOTH_DISABLE_STATISTICS": "1", "RAY_USAGE_STATS_ENABLED": "0",
+}
+# Offline por padrão (modelos no cache do HF, dataset local). Use --online para permitir downloads.
+if "--online" not in sys.argv[1:]:
+    for _key, _value in OFFLINE_ENV.items():
+        os.environ.setdefault(_key, _value)
+
 from ada_llm.hpo.hpo_frameworks import (  # noqa: E402
     BASELINE, SEARCH_SPACE, import_optuna, write_json, load_splits,
     spawn_worker, ensure_trial_artifacts_logged, suggest_params,
@@ -59,10 +68,6 @@ def fixed_params(params: dict) -> dict:
     return dict(params) | {"logging_steps": 5, "weight_decay": 0.0, "lr_scheduler_type": "linear"}
 
 
-OFFLINE_ENV = {
-    "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1",
-    "HF_HUB_DISABLE_TELEMETRY": "1", "DO_NOT_TRACK": "1", "UNSLOTH_DISABLE_STATISTICS": "1", "RAY_USAGE_STATS_ENABLED": "0",
-}
 
 
 def offline_env() -> dict:
@@ -503,7 +508,9 @@ def parse_args(argv=None):
     parser.add_argument("--gpu", help="Índice da GPU (CUDA_VISIBLE_DEVICES).")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--offline", action="store_true",
-                        help="Sem internet: usa só modelos no cache do Hugging Face e dataset local.")
+                        help="Padrão: sem internet, só modelos no cache do Hugging Face e dataset local.")
+    parser.add_argument("--online", action="store_true",
+                        help="Permite baixar modelos, dataset e pacotes (desliga o modo offline).")
     args = parser.parse_args(argv)
     if not NOME_VALIDO.match(args.nome):
         parser.error("--nome deve ter só letras, números, ponto, hífen ou sublinhado.")
@@ -523,7 +530,10 @@ def main(argv=None) -> None:
     args = parse_args(argv)
     if args.gpu is not None:
         os.environ["CUDA_VISIBLE_DEVICES"] = args.gpu
-    if args.offline:
+    if args.online:
+        for key in OFFLINE_ENV:
+            os.environ.pop(key, None)
+    else:
         os.environ.update(OFFLINE_ENV)
     dataset = args.dataset.expanduser().resolve() if args.dataset else ensure_dataset(args.data_dir.expanduser().resolve())
     output = (args.output_root / args.nome).expanduser().resolve()
