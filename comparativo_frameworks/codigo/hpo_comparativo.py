@@ -551,6 +551,18 @@ def ensure_trial_artifacts_logged(out: Path) -> None:
 
 
 def run_train_worker(config: dict) -> None:
+    if os.environ.get("HPO_COMPARATIVO_FAKE_WORKER") == "1":
+        out = Path(config["output_dir"])
+        out.mkdir(parents=True, exist_ok=True)
+        write_json(out / "result.json", {"val_rouge_l": 0.5, "final_eval_loss": 1.0, "val_rouge_1": 0.4,
+                                         "val_rouge_2": 0.2, "val_token_f1": 0.45, "val_exact_match": 0.0,
+                                         "gen_tokens_per_second_mean": 20.0, "training_wall_seconds": 1.0,
+                                         "pruned": False})
+        write_json(out / "treino_resumo.json", {"final_eval_loss": 1.0, "training_wall_seconds": 1.0})
+        write_json(out / "history.json", [])
+        write_json(out / "val_respostas.json", [])
+        (out / "seed.txt").write_text(str(config.get("seed", 42)), encoding="utf-8")
+        return
     FastLanguageModel = ensure_fast_language_model()  # Unsloth antes de torch/transformers/trl
     import optuna
     import torch
@@ -646,6 +658,11 @@ def run_train_worker(config: dict) -> None:
 
 
 def run_test_worker(config: dict) -> None:
+    if os.environ.get("HPO_COMPARATIVO_FAKE_WORKER") == "1":
+        out = Path(config["output_dir"])
+        write_json(out / "teste_result.json", {"rouge_l": 0.5, "gen_tokens_per_second_mean": 20.0})
+        write_json(out / "teste_respostas.json", [])
+        return
     FastLanguageModel = ensure_fast_language_model()
     from transformers import set_seed
     import mlflow
@@ -937,18 +954,10 @@ def run_trial(framework: str, model_id: str, trial_label: str, params: dict, fra
             if extra_config:
                 config.update(extra_config)
             print(f"\n[{model_tag(model_id)}] [{framework}] trial {trial_label}: {params}", flush=True)
-            if os.environ.get("HPO_COMPARATIVO_FAKE_WORKER") == "1":
-                write_json(trial_dir / "trial_config.json", config)
-                write_json(result_path, {"val_rouge_l": 0.5, "final_eval_loss": 1.0, "val_rouge_1": 0.4,
-                                         "val_rouge_2": 0.2, "val_token_f1": 0.45, "val_exact_match": 0.0,
-                                         "gen_tokens_per_second_mean": 20.0, "training_wall_seconds": 1.0})
-                (trial_dir / "worker.log").write_text("worker simulado\n", encoding="utf-8")
-                code = 0
-            else:
+            code = spawn_worker("train", config, trial_dir / "trial_config.json", trial_dir / "worker.log")
+            if code and not result_path.exists():
+                print(f"Trial {trial_label} falhou; tentando retomar uma vez do checkpoint.", flush=True)
                 code = spawn_worker("train", config, trial_dir / "trial_config.json", trial_dir / "worker.log")
-                if code and not result_path.exists():
-                    print(f"Trial {trial_label} falhou; tentando retomar uma vez do checkpoint.", flush=True)
-                    code = spawn_worker("train", config, trial_dir / "trial_config.json", trial_dir / "worker.log")
             if (trial_dir / "worker.log").is_file():
                 mlflow.log_artifact(str(trial_dir / "worker.log"))
             if code and not result_path.exists():
