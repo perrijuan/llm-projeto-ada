@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from eval import generate_responses, load_remaining_examples
+from ada_llm.evaluation.eval import generate_responses, load_remaining_examples
 
 
 class Examples(list):
@@ -34,7 +34,7 @@ class EvaluationSelectionTests(unittest.TestCase):
         (self.model_dir / "comparisons.json").write_text(
             json.dumps(self.comparisons), encoding="utf-8"
         )
-        with patch("eval.load_data", return_value=("treino", self.examples)) as load:
+        with patch("ada_llm.evaluation.eval.load_data", return_value=("treino", self.examples)) as load:
             result = load_remaining_examples(Path("dataset.xlsx"), self.model_dir, 0.1)
         load.assert_called_once_with(Path("dataset.xlsx"), 0.1, 42)
         return result
@@ -44,15 +44,15 @@ class EvaluationSelectionTests(unittest.TestCase):
         self.assertEqual((seed, count), (42, 3))
         self.assertEqual(remaining, self.examples[3:])
 
-    def test_limits_selection_to_ten_questions_after_previews(self):
+    def test_limits_selection_to_configured_questions_after_previews(self):
         self.examples = Examples(
             {"Question": f"Pergunta {index}", "Answer": f"Resposta {index}"}
-            for index in range(25)
+            for index in range(325)
         )
         seed, count, selected = self.select_examples()
         self.assertEqual((seed, count), (42, 3))
-        self.assertEqual(len(selected), 10)
-        self.assertEqual(selected, self.examples[3:13])
+        self.assertEqual(len(selected), 300)
+        self.assertEqual(selected, self.examples[3:303])
 
     def test_rejects_changed_split_or_reference(self):
         for key, value in (

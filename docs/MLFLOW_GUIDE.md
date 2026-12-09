@@ -89,8 +89,8 @@ O projeto verifica os hashes do código na retomada. Depois da refatoração, us
 novo nome de estudo, por exemplo:
 
 ```bash
-.venv/bin/python run_experiments.py --experiments 20 --study-name qwen-mlflow-v2 --dry-run
-.venv/bin/python run_experiments.py --experiments 20 --study-name qwen-mlflow-v2
+.venv/bin/python -m ada_llm.experiments.run_experiments --experiments 20 --study-name qwen-mlflow-v2 --dry-run
+.venv/bin/python -m ada_llm.experiments.run_experiments --experiments 20 --study-name qwen-mlflow-v2
 ```
 
 Os estudos e artefatos antigos permanecem disponíveis; eles não são migrados nem

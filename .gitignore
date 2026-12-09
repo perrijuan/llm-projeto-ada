@@ -19,6 +19,7 @@ __pycache__/
 htmlcov/
 unsloth_compiled_cache/
 .cache/
+*.egg-info/
 
 # Dados locais: versiona somente as instruções
 dataset/*

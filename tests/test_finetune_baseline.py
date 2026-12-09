@@ -9,7 +9,7 @@ import unittest.mock
 
 from openpyxl import Workbook
 
-import finetune_baseline as fb
+import ada_llm.training.finetune_baseline as fb
 
 
 def write_xlsx(path: Path, rows):

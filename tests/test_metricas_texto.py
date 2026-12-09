@@ -1,7 +1,7 @@
 """Testes das métricas de texto (ROUGE, Token-F1, Exact Match)."""
 import unittest
 
-import metricas_texto as m
+import ada_llm.evaluation.metricas_texto as m
 
 
 class MetricTests(unittest.TestCase):

@@ -12,9 +12,9 @@ das demais dependências, como descrito no README. Depois:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements/base.txt
 # Opcional: busca de hiperparâmetros
-pip install -r requirements-hpo.txt
+pip install -r requirements/hpo.txt
 ```
 
 O `.env` local contém somente campos vazios/padrões e é ignorado pelo Git.

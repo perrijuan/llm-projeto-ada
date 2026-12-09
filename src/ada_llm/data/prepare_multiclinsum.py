@@ -2,9 +2,9 @@
 """Converte o zip do MultiClinSum2 para o .xlsx do projeto (colunas question e answer).
 
 Uso (rode na máquina que tem o zip; o script não baixa nada):
-    python prepare_multiclinsum.py multiclinsum2_test_set_with_summaries.zip dataset/multiclinsum2.xlsx
-    python prepare_multiclinsum.py arquivo.zip dataset/mcs2_pt.xlsx --lang pt
-    python prepare_multiclinsum.py arquivo.zip dataset/mcs2.xlsx --instrucao ""
+    python -m ada_llm.data.prepare_multiclinsum multiclinsum2_test_set_with_summaries.zip dataset/multiclinsum2.xlsx
+    python -m ada_llm.data.prepare_multiclinsum arquivo.zip dataset/mcs2_pt.xlsx --lang pt
+    python -m ada_llm.data.prepare_multiclinsum arquivo.zip dataset/mcs2.xlsx --instrucao ""
 
 Formatos aceitos dentro do zip (detectados sozinhos):
   - Pares .txt: o caso em uma pasta `fulltext` (ou similar) e o resumo em uma pasta

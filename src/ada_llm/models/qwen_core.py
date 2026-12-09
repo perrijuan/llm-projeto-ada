@@ -5,8 +5,8 @@ from unsloth import FastLanguageModel
 
 import torch
 
-from data_clean import make_messages
-from precision import precision_dtype, precision_kwargs, use_bfloat16
+from ada_llm.data.data_clean import make_messages
+from ada_llm.models.precision import precision_dtype, precision_kwargs, use_bfloat16
 
 
 def _ensure_generation_architecture(model) -> None:

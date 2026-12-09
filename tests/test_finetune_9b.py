@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
-import finetune_9b as ft
+import ada_llm.training.finetune_9b as ft
 
 GIB = 1024**3
 

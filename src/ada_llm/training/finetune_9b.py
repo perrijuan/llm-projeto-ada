@@ -2,16 +2,16 @@
 """Fine-tuning isolado do Qwen3.5 9B (QLoRA), separado da busca do Optuna.
 
 Uso:
-    python finetune_9b.py --dry-run                 # mostra a configuração e a VRAM livre
-    python finetune_9b.py                           # treina com os melhores valores do Experimento 6
-    python finetune_9b.py --epochs 3 --learning-rate 2e-4
-    python finetune_9b.py --gpu 1                   # usa a segunda GPU, se existir
+    python -m ada_llm.training.finetune_9b --dry-run                 # mostra a configuração e a VRAM livre
+    python -m ada_llm.training.finetune_9b                           # treina com os melhores valores do Experimento 6
+    python -m ada_llm.training.finetune_9b --epochs 3 --learning-rate 2e-4
+    python -m ada_llm.training.finetune_9b --gpu 1                   # usa a segunda GPU, se existir
 
 Grava em saida/qwen35-9b-medpt/ os mesmos arquivos que o train.py grava para o 4B
 (adapter, tokenizer, seed.txt, métricas, comparisons.json e benchmarks/).
 Assim, o eval.py pode avaliar o 9B depois:
 
-    python eval.py --modelo-dir saida/qwen35-9b-medpt
+    python -m ada_llm.evaluation.eval --modelo-dir saida/qwen35-9b-medpt
 
 Mesma GPU que o Optuna: os dois processos dividem a VRAM. Antes de carregar o
 modelo, o script confere a memória livre e para se não houver o suficiente, para
@@ -29,7 +29,9 @@ import json
 import os
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+from ada_llm.paths import PROJECT_ROOT
+
+ROOT = PROJECT_ROOT
 
 
 # ======================================================================
@@ -51,7 +53,7 @@ class FineTuneConfig:
     min_free_vram_gib: float = 12.0  # estimativa para 9B em 4 bits + LoRA + ativações (contexto 768)
 
     def sft_kwargs(self, max_length: int) -> dict:
-        from precision import precision_kwargs
+        from ada_llm.models.precision import precision_kwargs
 
         return dict(
             output_dir=str(self.output_dir), dataset_text_field="text", max_length=max_length,
@@ -139,12 +141,12 @@ class FineTuner:
     def run(self, bench) -> dict:
         cfg = self.config
         with bench.phase("runtime_imports"):
-            from qwen_core import FastLanguageModel, generate_previews, load_model  # Unsloth primeiro
+            from ada_llm.models.qwen_core import FastLanguageModel, generate_previews, load_model  # Unsloth primeiro
             from transformers import set_seed
             from trl import SFTConfig, SFTTrainer
-            from benchmark import instrument_trainer
-            from data_clean import format_dataset, load_data
-            from train import DATASET_PATH, EVAL_RATIO, MAX_LENGTH
+            from ada_llm.evaluation.benchmark import instrument_trainer
+            from ada_llm.data.data_clean import format_dataset, load_data
+            from ada_llm.training.train import DATASET_PATH, EVAL_RATIO, MAX_LENGTH
 
         self.guard.check()  # antes de alocar qualquer coisa na GPU
         cfg.output_dir.mkdir(parents=True, exist_ok=True)
@@ -238,7 +240,7 @@ def main(argv=None) -> None:
         return
     if (config.output_dir / "adapter_config.json").exists():
         raise FileExistsError(f"Já existe um adaptador em {config.output_dir}. Use outro --output-dir.")
-    from benchmark import benchmark_run
+    from ada_llm.evaluation.benchmark import benchmark_run
     with benchmark_run("train", config.output_dir) as bench:
         FineTuner(config, guard).run(bench)
 

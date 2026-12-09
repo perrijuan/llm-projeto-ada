@@ -38,9 +38,10 @@ python -m pip install -U pip
 
 # RTX 5080 é Blackwell; use build CUDA recente compatível com o driver.
 python -m pip install -U torch torchvision --index-url https://download.pytorch.org/whl/cu130
-python -m pip install -U -r requirements.txt
-python -m pip install -U -r requirements-hpo.txt
+python -m pip install -U -r requirements/base.txt
+python -m pip install -U -r requirements/hpo.txt
 python -m pip install -U -r comparativo_frameworks/dependencias/requirements.txt
+python -m pip install -e . --no-deps
 ```
 
 Se o projeto já tiver `.venv`, basta instalar os dois arquivos de requirements dentro dele.

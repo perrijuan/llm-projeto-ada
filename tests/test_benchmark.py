@@ -6,8 +6,8 @@ from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from benchmark import Benchmark, benchmark_run, instrument_trainer, load_runs, stats
-from eval import generate_responses
+from ada_llm.evaluation.benchmark import Benchmark, benchmark_run, instrument_trainer, load_runs, stats
+from ada_llm.evaluation.eval import generate_responses
 
 
 class BenchmarkTests(unittest.TestCase):
@@ -82,7 +82,7 @@ class BenchmarkTests(unittest.TestCase):
                 self.assertEqual(len((directory / 'base.jsonl').read_text().splitlines()), 1)
 
     def test_train_entrypoint_uses_real_benchmark_with_mocked_model(self):
-        import train
+        import ada_llm.training.train as train
         class Dataset(list):
             def select(self, indices):
                 return Dataset(self[i] for i in indices)
@@ -107,7 +107,7 @@ class BenchmarkTests(unittest.TestCase):
                 pass
             def save_metrics(self, split, metrics):
                 pass
-        core, transformers, trl = ModuleType('qwen_core'), ModuleType('transformers'), ModuleType('trl')
+        core, transformers, trl = ModuleType('ada_llm.models.qwen_core'), ModuleType('transformers'), ModuleType('trl')
         core.FastLanguageModel = SimpleNamespace(for_training=lambda model: None)
         core.load_model = lambda *args: (
             SimpleNamespace(print_trainable_parameters=lambda: None),
@@ -118,10 +118,10 @@ class BenchmarkTests(unittest.TestCase):
         transformers.set_seed = lambda seed: None
         trl.SFTConfig = lambda **kwargs: kwargs
         trl.SFTTrainer = Trainer
-        with patch.dict('sys.modules', {'qwen_core': core, 'transformers': transformers, 'trl': trl}), \
+        with patch.dict('sys.modules', {'ada_llm.models.qwen_core': core, 'transformers': transformers, 'trl': trl}), \
              patch.object(train, 'OUTPUT_DIR', self.root), \
-             patch('data_clean.load_data', return_value=(Dataset([1]), Dataset([1]))), \
-             patch('data_clean.format_dataset', side_effect=lambda data, tokenizer: data):
+             patch('ada_llm.data.data_clean.load_data', return_value=(Dataset([1]), Dataset([1]))), \
+             patch('ada_llm.data.data_clean.format_dataset', side_effect=lambda data, tokenizer: data):
             train.main()
         runs = load_runs(self.root / 'benchmarks')
         self.assertEqual(len(runs), 1)
@@ -151,7 +151,7 @@ class BenchmarkTests(unittest.TestCase):
                 self.assertTrue(image.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'))
 
     def test_report_failure_does_not_hide_original_error(self):
-        with patch('benchmark.render_run', side_effect=RuntimeError('report error')):
+        with patch('ada_llm.evaluation.benchmark.render_run', side_effect=RuntimeError('report error')):
             with self.assertRaisesRegex(ValueError, 'original error'):
                 with benchmark_run('train', self.root):
                     raise ValueError('original error')

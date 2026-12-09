@@ -220,7 +220,7 @@ def main() -> None:
     print(body)
     print(f'Wrote {output}')
     if args.plots:
-        from benchmark_plots import save_pngs
+        from ada_llm.evaluation.benchmark_plots import save_pngs
         for path in save_pngs(runs, args.bench_dir / 'assets').values():
             print(args.bench_dir / path)
 
@@ -280,7 +280,7 @@ def benchmark_run(mode: str, output_dir: str | Path, *, metadata: dict | None = 
                 print(report)
                 print(f'Benchmark salvo em {directory}')
                 try:
-                    from benchmark_plots import save_pngs
+                    from ada_llm.evaluation.benchmark_plots import save_pngs
                 except ImportError:
                     print('Gráficos indisponíveis: instale matplotlib e execute benchmark_plots.py.',
                           file=sys.stderr)

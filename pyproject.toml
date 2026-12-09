@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llm-projeto-ada"
+version = "0.1.0"
+description = "Fine-tuning QLoRA e HPO para sumarização clínica MultiClinSum2"
+readme = "README.md"
+requires-python = ">=3.10"
+
+[project.scripts]
+ada-prepare-multiclinsum = "ada_llm.data.prepare_multiclinsum:main"
+ada-eval = "ada_llm.evaluation.eval:main"
+ada-train = "ada_llm.training.train:main"
+ada-finetune-9b = "ada_llm.training.finetune_9b:main"
+ada-finetune-baseline = "ada_llm.training.finetune_baseline:main"
+ada-finetuning-optuna-9b = "ada_llm.training.finetuning_optuna_9b:main"
+ada-optuna = "ada_llm.hpo.optuna:main"
+ada-hpo-frameworks = "ada_llm.hpo.hpo_frameworks:main"
+ada-run-experiments = "ada_llm.experiments.run_experiments:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

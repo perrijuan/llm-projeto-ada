@@ -1,6 +1,6 @@
 """Busca de hiperparâmetros QLoRA com Optuna e rastreamento no MLflow.
 
-Uso: python optuna.py --dry-run; python optuna.py --n-trials 12
+Uso: python -m ada_llm.hpo.optuna --dry-run; python -m ada_llm.hpo.optuna --n-trials 12
 Cada trial roda em um processo separado, começando do mesmo modelo base.
 """
 
@@ -16,10 +16,12 @@ import subprocess
 import sys
 import time
 
-from train import DATASET_PATH, EVAL_RATIO, MAX_LENGTH, MODEL_ID
-from mlflow_tracking import configure_tracking, trial_run, log_trial_setup, log_trial_results
+from ada_llm.training.train import DATASET_PATH, EVAL_RATIO, MAX_LENGTH, MODEL_ID
+from ada_llm.tracking.mlflow_tracking import configure_tracking, trial_run, log_trial_setup, log_trial_results
 
-ROOT = Path(__file__).resolve().parent
+from ada_llm.paths import PROJECT_ROOT
+
+ROOT = PROJECT_ROOT
 DEFAULT_OUTPUT = ROOT / "saida" / "hpo"
 SEARCH_SPACE = {
     "num_train_epochs": [1, 2, 3,4,5],
@@ -27,6 +29,13 @@ SEARCH_SPACE = {
     "warmup_ratio": [0.0, 0.03, 0.05, 0.1],
 }
 BASELINE = {"num_train_epochs": 1, "learning_rate": 1e-4, "warmup_ratio": 0.05}
+
+
+def worker_env():
+    env = dict(os.environ)
+    src = str(ROOT / "src")
+    env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return env
 
 
 class TrialExecutionError(RuntimeError):
@@ -64,7 +73,7 @@ def suggest_params(trial, tune_logging=False, extended=False):
 
 def experiment_spec(seed, tune_logging, extended, model_id=MODEL_ID):
     # A assinatura impede misturar dados, código ou espaços diferentes ao retomar um estudo.
-    paths = [DATASET_PATH, ROOT / "train.py", ROOT / "data_clean.py", ROOT / "qwen_core.py", ROOT / "mlflow_tracking.py", Path(__file__)]
+    paths = [DATASET_PATH, ROOT / "src" / "ada_llm" / "training" / "train.py", ROOT / "src" / "ada_llm" / "data" / "data_clean.py", ROOT / "src" / "ada_llm" / "models" / "qwen_core.py", ROOT / "src" / "ada_llm" / "tracking" / "mlflow_tracking.py", Path(__file__)]
     fingerprints = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     return {
         "schema_version": 1, "model_id": model_id, "max_length": MAX_LENGTH,
@@ -75,7 +84,7 @@ def experiment_spec(seed, tune_logging, extended, model_id=MODEL_ID):
 
 
 def training_kwargs(params, output_dir, seed):
-    from precision import precision_kwargs
+    from ada_llm.models.precision import precision_kwargs
 
     return dict(
         output_dir=str(output_dir), dataset_text_field="text", max_length=MAX_LENGTH,
@@ -90,11 +99,11 @@ def training_kwargs(params, output_dir, seed):
 def run_worker(config_path):
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
     # Unsloth deve ser importado antes de torch/transformers/peft/trl.
-    from qwen_core import load_model
+    from ada_llm.models.qwen_core import load_model
     import torch
     from transformers import set_seed
     from trl import SFTConfig, SFTTrainer
-    from data_clean import load_data, format_dataset
+    from ada_llm.data.data_clean import load_data, format_dataset
 
     output = Path(config["output_dir"])
     seed = config["seed"]
@@ -244,8 +253,8 @@ def main(argv=None):
                 config_path = trial_dir / "trial_config.json"
                 write_json(config_path, config)
                 with (trial_dir / "worker.log").open("w", encoding="utf-8") as log:
-                    result = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--worker", str(config_path)],
-                                            cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=False)
+                    result = subprocess.run([sys.executable, "-m", "ada_llm.hpo.optuna", "--worker", str(config_path)],
+                                            cwd=ROOT, env=worker_env(), stdout=log, stderr=subprocess.STDOUT, check=False)
                 mlflow.log_artifact(str(trial_dir / "worker.log"))
                 if result.returncode:
                     raise TrialExecutionError(f"Trial {trial.number} falhou. Consulte {trial_dir / 'worker.log'}")

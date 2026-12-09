@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run a bounded study using the existing optuna.py and select its best trial.
 
-python run_experiments.py --experiments 20 --dry-run
-python run_experiments.py --experiments 20
+python -m ada_llm.experiments.run_experiments --experiments 20 --dry-run
+python -m ada_llm.experiments.run_experiments --experiments 20
 """
 from __future__ import annotations
 
@@ -12,14 +12,16 @@ import json
 from pathlib import Path
 import re
 
-ROOT = Path(__file__).resolve().parent
+from ada_llm.paths import PROJECT_ROOT
+
+ROOT = PROJECT_ROOT
 DEFAULT_EXPERIMENTS = 2
 DEFAULT_STUDY = 'qwen35-4b-experiments'
 
 
 def load_hpo():
     """Load the existing script without shadowing the installed Optuna package."""
-    spec = importlib.util.spec_from_file_location('ada_hpo_batch_entry', ROOT / 'optuna.py')
+    spec = importlib.util.spec_from_file_location('ada_hpo_batch_entry', ROOT / 'src' / 'ada_llm' / 'hpo' / 'optuna.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

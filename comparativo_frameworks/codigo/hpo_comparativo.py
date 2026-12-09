@@ -33,10 +33,12 @@ import time
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 ROOT = PACKAGE_DIR.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src"
+for import_path in (SRC, ROOT):
+    if str(import_path) not in sys.path:
+        sys.path.insert(0, str(import_path))
 
-from hpo_frameworks import (  # noqa: E402
+from ada_llm.hpo.hpo_frameworks import (  # noqa: E402
     BASELINE, SEARCH_SPACE, import_optuna, write_json, load_splits,
     spawn_worker, ensure_trial_artifacts_logged, suggest_params,
 )
@@ -92,7 +94,7 @@ def ensure_dataset(data_dir: Path) -> Path:
             raise RuntimeError(f"MD5 do zip divergente: {digest}; esperado {ZIP_MD5}")
         part.rename(zip_path)
     print(f"Convertendo {zip_path} para {xlsx_path}")
-    subprocess.run([sys.executable, str(ROOT / "prepare_multiclinsum.py"), str(zip_path), str(xlsx_path)],
+    subprocess.run([sys.executable, str(ROOT / "src" / "ada_llm" / "data" / "prepare_multiclinsum.py"), str(zip_path), str(xlsx_path)],
                    cwd=ROOT, check=True)
     return xlsx_path
 
@@ -518,7 +520,7 @@ def main(argv=None) -> None:
         return
 
     import mlflow
-    from mlflow_tracking import configure_tracking
+    from ada_llm.tracking.mlflow_tracking import configure_tracking
 
     write_json(output / "comparativo_config.json", spec)
     tracking_uri, _ = configure_tracking(output, args.experiment_name, args.tracking_uri)

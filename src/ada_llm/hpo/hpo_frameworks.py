@@ -5,7 +5,7 @@ Otimizadores (todos via Optuna, mesmo espaço de busca, mesmo split e mesmo prun
   random  RandomSampler (linha de base da literatura)
   tpe     TPESampler (o mesmo do optuna.py)
   gp      GPSampler (otimização bayesiana com processo gaussiano)
-  hebo    HEBOSampler do OptunaHub (pip install optunahub hebo; ver requirements-hpo.txt)
+  hebo    HEBOSampler do OptunaHub (pip install optunahub hebo; ver requirements/hpo.txt)
 
 Métricas:
   - eval_loss (entropia cruzada) a cada época: valor intermediário do pruner (ASHA).
@@ -15,9 +15,9 @@ Métricas:
     nele no final, e é esse número que deve ir para o texto.
 
 Uso:
-    python hpo_frameworks.py --dataset dataset/novo.xlsx --nome cmp-multiclinsum --dry-run
-    python hpo_frameworks.py --dataset dataset/novo.xlsx --nome cmp-multiclinsum --n-trials 12
-    python hpo_frameworks.py --dataset dataset/novo.xlsx --nome cmp-multiclinsum --samplers random,tpe
+    python -m ada_llm.hpo.hpo_frameworks --dataset dataset/novo.xlsx --nome cmp-multiclinsum --dry-run
+    python -m ada_llm.hpo.hpo_frameworks --dataset dataset/novo.xlsx --nome cmp-multiclinsum --n-trials 12
+    python -m ada_llm.hpo.hpo_frameworks --dataset dataset/novo.xlsx --nome cmp-multiclinsum --samplers random,tpe
 
 Tudo fica em saida/<nome>/ (optuna.db, mlflow.db, mlartifacts/, <otimizador>/trial_NNNN/,
 comparacao.csv/json/png). Rodar de novo com o mesmo --nome retoma os estudos.
@@ -38,7 +38,9 @@ import subprocess
 import sys
 import time
 
-ROOT = Path(__file__).resolve().parent
+from ada_llm.paths import PROJECT_ROOT
+
+ROOT = PROJECT_ROOT
 SAIDA = ROOT / "saida"
 NOME_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 SAMPLERS = ("random", "tpe", "gp", "hebo")
@@ -47,7 +49,7 @@ PRUNERS = ("asha", "median", "none")
 
 def _load_project_optuna():
     """Carrega o optuna.py do projeto pelo caminho (o nome colide com o pacote)."""
-    spec = importlib.util.spec_from_file_location("ada_optuna_projeto", ROOT / "optuna.py")
+    spec = importlib.util.spec_from_file_location("ada_optuna_projeto", ROOT / "src" / "ada_llm" / "hpo" / "optuna.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -60,6 +62,13 @@ import_optuna = _projeto.import_optuna
 write_json = _projeto.write_json
 
 
+def worker_env():
+    env = dict(os.environ)
+    src = str(ROOT / "src")
+    env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return env
+
+
 class TrialExecutionError(RuntimeError):
     """Falha do processo de treino; registrada sem encerrar os demais trials."""
 
@@ -69,7 +78,7 @@ class TrialExecutionError(RuntimeError):
 def load_splits(dataset: Path, eval_ratio: float, test_ratio: float, split_seed: int):
     """Treino/validação/teste fixos pela split_seed; o teste nunca entra no HPO."""
     from datasets import Dataset
-    from data_clean import read_examples
+    from ada_llm.data.data_clean import read_examples
 
     examples = read_examples(dataset)
     n = len(examples)
@@ -111,7 +120,7 @@ def make_sampler(name: str, optuna, seed: int, n_startup: int = 5):
             return module.HEBOSampler(distributions(optuna), seed=seed)
         except ImportError as error:
             raise ImportError("HEBO precisa de `pip install optunahub hebo` "
-                              "(no Python 3.12+: veja o comentário em requirements-hpo.txt).") from error
+                              "(no Python 3.12+: veja o comentário em requirements/hpo.txt).") from error
     raise ValueError(f"Otimizador desconhecido: {name}")
 
 
@@ -134,7 +143,7 @@ def suggest_params(trial) -> dict:
 
 
 def training_kwargs(params: dict, output_dir: Path, seed: int, max_length: int) -> dict:
-    from precision import precision_kwargs
+    from ada_llm.models.precision import precision_kwargs
 
     return dict(
         output_dir=str(output_dir), dataset_text_field="text", max_length=max_length,
@@ -178,8 +187,8 @@ def latest_checkpoint(output: Path) -> str | None:
 
 def generate_and_score(model, tokenizer, examples, max_new_tokens: int, desc: str, cache_path: Path | None = None):
     from tqdm.auto import tqdm
-    from qwen_core import FastLanguageModel, generate_answer
-    from metricas_texto import score_pairs
+    from ada_llm.models.qwen_core import FastLanguageModel, generate_answer
+    from ada_llm.evaluation.metricas_texto import score_pairs
 
     FastLanguageModel.for_inference(model)
     model.eval()
@@ -245,14 +254,14 @@ def ensure_trial_artifacts_logged(out: Path) -> None:
 
 
 def run_train_worker(config: dict) -> None:
-    from qwen_core import FastLanguageModel, load_model  # Unsloth antes de torch/transformers/trl
-    from precision import precision_dtype
+    from ada_llm.models.qwen_core import FastLanguageModel, load_model  # Unsloth antes de torch/transformers/trl
+    from ada_llm.models.precision import precision_dtype
     optuna = import_optuna()
     import torch
     from transformers import TrainerCallback, set_seed
     from trl import SFTConfig, SFTTrainer
-    from data_clean import format_dataset
-    from mlflow_tracking import log_trial_results, log_trial_setup, trial_run
+    from ada_llm.data.data_clean import format_dataset
+    from ada_llm.tracking.mlflow_tracking import log_trial_results, log_trial_setup, trial_run
 
     out, seed = Path(config["output_dir"]), config["seed"]
     study = trial = None
@@ -343,8 +352,8 @@ def run_train_worker(config: dict) -> None:
 
 
 def run_test_worker(config: dict) -> None:
-    from qwen_core import FastLanguageModel
-    from precision import precision_dtype
+    from ada_llm.models.qwen_core import FastLanguageModel
+    from ada_llm.models.precision import precision_dtype
     import torch
     from transformers import set_seed
     import mlflow
@@ -397,8 +406,8 @@ def spawn_worker(mode: str, config: dict, config_path: Path, log_path: Path) -> 
     with log_path.open("a", encoding="utf-8") as log:
         if log_path.stat().st_size:
             log.write(f"\n===== reinício do worker em {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} =====\n")
-        process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), f"--{mode}-worker", str(config_path)],
-                                   cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+        process = subprocess.Popen([sys.executable, "-m", "ada_llm.hpo.hpo_frameworks", f"--{mode}-worker", str(config_path)],
+                                   cwd=ROOT, env=worker_env(), stdout=log, stderr=subprocess.STDOUT)
         pid_path.write_text(str(process.pid), encoding="utf-8")
         return process.wait()
 
@@ -406,8 +415,8 @@ def spawn_worker(mode: str, config: dict, config_path: Path, log_path: Path) -> 
 # ---------------------------------------------------------------- controlador
 
 def experiment_spec(args, dataset: Path) -> dict:
-    files = [ROOT / "data_clean.py", ROOT / "qwen_core.py", ROOT / "metricas_texto.py",
-             ROOT / "precision.py", ROOT / "mlflow_tracking.py", Path(__file__)]
+    files = [ROOT / "src" / "ada_llm" / "data" / "data_clean.py", ROOT / "src" / "ada_llm" / "models" / "qwen_core.py", ROOT / "src" / "ada_llm" / "evaluation" / "metricas_texto.py",
+             ROOT / "src" / "ada_llm" / "models" / "precision.py", ROOT / "src" / "ada_llm" / "tracking" / "mlflow_tracking.py", Path(__file__)]
     return {
         "schema_version": 1, "dataset": str(dataset), "dataset_sha256": sha256(dataset),
         "model_id": args.model_id, "max_length": args.max_length, "eval_ratio": args.eval_ratio,
@@ -714,7 +723,7 @@ def main(argv=None) -> None:
         return
     optuna = import_optuna()
     import mlflow
-    from mlflow_tracking import configure_tracking
+    from ada_llm.tracking.mlflow_tracking import configure_tracking
 
     output.mkdir(parents=True, exist_ok=True)
     signature = output / "study_config.json"

@@ -26,7 +26,9 @@ import statistics
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parent
+from ada_llm.paths import PROJECT_ROOT
+
+ROOT = PROJECT_ROOT
 MODEL_ID = "unsloth/Qwen3.5-9B"
 STUDY_NAME = "qwen35-9b-isolado"
 OUTPUT = ROOT / "saida" / "hpo-9b"
@@ -41,7 +43,7 @@ SEARCH_DEFAULTS = {"lr_scheduler_type": "linear", "weight_decay": 0.0}
 
 def load_hpo_module():
     """Carrega o optuna.py do repo com outro nome, para nÃ£o esconder o pacote optuna."""
-    spec = importlib.util.spec_from_file_location("ada_optuna_hpo", ROOT / "optuna.py")
+    spec = importlib.util.spec_from_file_location("ada_optuna_hpo", ROOT / "src" / "ada_llm" / "hpo" / "optuna.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -49,7 +51,7 @@ def load_hpo_module():
 
 def check_vram(min_free: float) -> None:
     """Roda o GpuGuard num processo Ã  parte: o processo principal nÃ£o cria contexto CUDA."""
-    code = ("import finetune_9b as ft, sys; "
+    code = ("import ada_llm.training.finetune_9b as ft, sys; "
             f"ft.GpuGuard({float(min_free)!r}).check()")
     result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, check=False)
     if result.returncode:
@@ -76,7 +78,7 @@ def best_params(study_dir: Path) -> dict:
 
 def finetune_argv(params: dict, seed: int, output_dir: Path, args) -> list[str]:
     merged = {**SEARCH_DEFAULTS, **params}
-    argv = [sys.executable, str(ROOT / "finetune_9b.py"), "--model-id", args.model_id,
+    argv = [sys.executable, "-m", "ada_llm.training.finetune_9b", "--model-id", args.model_id,
             "--seed", str(seed), "--output-dir", str(output_dir),
             "--min-free-vram", str(args.min_free_vram)]
     for name, flag in PARAM_FLAGS.items():
@@ -174,7 +176,7 @@ def main(argv=None) -> None:
     path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Resumo em {path}")
     for run in runs:
-        print(f"  python eval.py --modelo-dir {run['output_dir']}")
+        print(f"  python -m ada_llm.evaluation.eval --modelo-dir {run['output_dir']}")
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-import finetuning_optuna_9b as of
+import ada_llm.training.finetuning_optuna_9b as of
 
 
 class ArgvTests(unittest.TestCase):
@@ -18,7 +18,9 @@ class ArgvTests(unittest.TestCase):
         args = of.parse_args(["--final-seeds", "7"])
         params = {"num_train_epochs": 3, "learning_rate": 1e-4, "warmup_ratio": 0.05, "logging_steps": 5}
         argv = of.finetune_argv(params, 7, Path("x"), args)
-        pairs = dict(zip(argv[2::2], argv[3::2]))
+        start = argv.index("ada_llm.training.finetune_9b") + 1
+        flags = argv[start:]
+        pairs = dict(zip(flags[::2], flags[1::2]))
         self.assertEqual(pairs["--epochs"], "3")
         self.assertEqual(pairs["--seed"], "7")
         self.assertEqual(pairs["--lr-scheduler-type"], "linear")

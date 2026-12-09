@@ -9,7 +9,7 @@ import unittest.mock
 
 from openpyxl import Workbook
 
-import hpo_frameworks as hf
+import ada_llm.hpo.hpo_frameworks as hf
 
 
 def write_xlsx(path: Path, n: int):

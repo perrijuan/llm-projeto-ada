@@ -5,9 +5,9 @@ Usa os mesmos hiperparâmetros do train.py (3 épocas, lr 2e-4, warmup 0,05,
 scheduler linear, weight decay 0) para servir de referência antes do Optuna.
 
 Uso:
-    python finetune_baseline.py --dataset dataset/outro.xlsx --nome baseline-outro --dry-run
-    python finetune_baseline.py --dataset dataset/outro.xlsx --nome baseline-outro
-    python finetune_baseline.py --dataset dataset/outro.xlsx --nome baseline-4b --model-id unsloth/Qwen3.5-4B
+    python -m ada_llm.training.finetune_baseline --dataset dataset/outro.xlsx --nome baseline-outro --dry-run
+    python -m ada_llm.training.finetune_baseline --dataset dataset/outro.xlsx --nome baseline-outro
+    python -m ada_llm.training.finetune_baseline --dataset dataset/outro.xlsx --nome baseline-4b --model-id unsloth/Qwen3.5-4B
 
 O dataset segue a estrutura do projeto: .xlsx com as colunas `question` e
 `answer` na primeira aba. Tudo é gravado em saida/<nome>/ (adapter, tokenizer,
@@ -23,7 +23,9 @@ import os
 from pathlib import Path
 import re
 
-ROOT = Path(__file__).resolve().parent
+from ada_llm.paths import PROJECT_ROOT
+
+ROOT = PROJECT_ROOT
 SAIDA = ROOT / "saida"
 NOME_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -52,7 +54,7 @@ class BaselineConfig:
         return SAIDA / self.nome
 
     def sft_kwargs(self) -> dict:
-        from precision import precision_kwargs
+        from ada_llm.models.precision import precision_kwargs
 
         return dict(
             output_dir=str(self.output_dir), dataset_text_field="text", max_length=self.max_length,
@@ -121,15 +123,15 @@ def latest_checkpoint(output: Path) -> str | None:
 
 
 def run_training(config: BaselineConfig, bench) -> dict:
-    from finetune_9b import GpuGuard, PreviewWriter
+    from ada_llm.training.finetune_9b import GpuGuard, PreviewWriter
 
     with bench.phase("runtime_imports"):
-        from qwen_core import FastLanguageModel, generate_previews, load_model  # Unsloth primeiro
+        from ada_llm.models.qwen_core import FastLanguageModel, generate_previews, load_model  # Unsloth primeiro
         from transformers import set_seed
         from trl import SFTConfig, SFTTrainer
-        from benchmark import instrument_trainer
-        from data_clean import format_dataset, load_data
-        from mlflow_tracking import log_trial_setup
+        from ada_llm.evaluation.benchmark import instrument_trainer
+        from ada_llm.data.data_clean import format_dataset, load_data
+        from ada_llm.tracking.mlflow_tracking import log_trial_setup
         import mlflow
 
     GpuGuard(config.min_free_vram_gib).check()
@@ -207,9 +209,9 @@ def run_training(config: BaselineConfig, bench) -> dict:
 
 def run(config: BaselineConfig, bench) -> dict:
     with bench.phase("runtime_imports"):
-        import qwen_core  # aplica os patches do Unsloth antes de MLflow/transformers
+        import ada_llm.models.qwen_core as qwen_core  # aplica os patches do Unsloth antes de MLflow/transformers
         import mlflow
-        from mlflow_tracking import configure_tracking
+        from ada_llm.tracking.mlflow_tracking import configure_tracking
 
     out = config.output_dir
     out.mkdir(parents=True, exist_ok=True)
@@ -253,7 +255,7 @@ def log_benchmark_artifacts(config: BaselineConfig) -> None:
         return
     try:
         import mlflow
-        from mlflow_tracking import configure_tracking
+        from ada_llm.tracking.mlflow_tracking import configure_tracking
 
         tracking_uri, _ = configure_tracking(out, config.experiment_name, config.tracking_uri)
         mlflow.set_tracking_uri(tracking_uri)
@@ -300,7 +302,7 @@ def main(argv=None) -> None:
     if args.gpu is not None:
         os.environ["CUDA_VISIBLE_DEVICES"] = args.gpu  # precisa vir antes de qualquer import do torch
     if args.dry_run:
-        from data_clean import read_examples
+        from ada_llm.data.data_clean import read_examples
         examples = read_examples(config.dataset)
         print(json.dumps(asdict(config) | {"output_dir": str(config.output_dir), "exemplos_validos": len(examples)},
                          default=str, ensure_ascii=False, indent=2))
@@ -309,7 +311,7 @@ def main(argv=None) -> None:
         if (config.output_dir / "comparisons.json").exists():
             raise FileExistsError(f"Já existe um adaptador em {config.output_dir}. Escolha outro --nome.")
         print(f"Aviso: adaptador parcial encontrado em {config.output_dir}; retomando para completar artefatos.")
-    from benchmark import benchmark_run
+    from ada_llm.evaluation.benchmark import benchmark_run
     try:
         with benchmark_run("train", config.output_dir) as bench:
             run(config, bench)

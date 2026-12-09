@@ -9,9 +9,9 @@ from pathlib import Path
 from bert_score import BERTScorer # <-- NOVO IMPORT
 import ollama  # <-- NOVO IMPORT
 
-from benchmark import benchmark_run
-from data_clean import load_data
-from train import DATASET_PATH, EVAL_RATIO, MAX_LENGTH, OUTPUT_DIR
+from ada_llm.evaluation.benchmark import benchmark_run
+from ada_llm.data.data_clean import load_data
+from ada_llm.training.train import DATASET_PATH, EVAL_RATIO, MAX_LENGTH, OUTPUT_DIR
 
 
 # === CLASSES DE AVALIAÇÃO ===
@@ -287,8 +287,8 @@ def run_evaluation(args, bench=None) -> None:
             )
 
     with phase("runtime_imports"):
-        from qwen_core import FastLanguageModel, generate_answer
-        from precision import precision_dtype
+        from ada_llm.models.qwen_core import FastLanguageModel, generate_answer
+        from ada_llm.models.precision import precision_dtype
         import torch
         from transformers import set_seed
 

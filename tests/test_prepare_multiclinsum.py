@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 import zipfile
 
-import prepare_multiclinsum as pm
-from data_clean import read_examples
+import ada_llm.data.prepare_multiclinsum as pm
+from ada_llm.data.data_clean import read_examples
 
 
 class ConverterTests(unittest.TestCase):

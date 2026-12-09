@@ -3,10 +3,12 @@
 
 from pathlib import Path
 
-from finetune_baseline import BaselineConfig, log_benchmark_artifacts
-from mlflow_tracking import configure_tracking
+from ada_llm.training.finetune_baseline import BaselineConfig, log_benchmark_artifacts
+from ada_llm.tracking.mlflow_tracking import configure_tracking
 
-ROOT = Path(__file__).resolve().parent
+from ada_llm.paths import PROJECT_ROOT
+
+ROOT = PROJECT_ROOT
 OUT = ROOT / "saida" / "baseline-mcs2"
 DATASET = ROOT / "dataset" / "multiclinsum2.xlsx"
 
