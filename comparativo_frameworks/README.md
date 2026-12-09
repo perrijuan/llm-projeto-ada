@@ -61,15 +61,30 @@ Se `../dataset/multiclinsum2.xlsx` não existir, omita `--dataset` e o script ba
 
 ## 3. Execução real
 
+Linux/macOS/Git Bash:
+
 ```bash
 cd comparativo_frameworks
 ./scripts/rodar_comparativo.sh --nome cmp-frameworks-mcs2 --max-length 2048
+```
+
+Windows PowerShell (na raiz do repositório, com o env ativo):
+
+```powershell
+python -m pip install -e . --no-deps
+python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2 --max-length 2048
 ```
 
 O padrão é 12 trials por framework por modelo: 3 frameworks × 2 modelos × 12 = 72 trials. Mesmo na RTX 5080 isso pode levar dias. Para uma primeira execução menor:
 
 ```bash
 ./scripts/rodar_comparativo.sh --nome cmp-frameworks-mcs2 --max-length 2048 --n-trials 4
+```
+
+No Windows PowerShell, o equivalente é:
+
+```powershell
+python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2 --max-length 2048 --n-trials 4
 ```
 
 Para retomar após interrupção, repita exatamente o mesmo comando e o mesmo `--nome`. O Optuna usa SQLite, o Hyperopt salva `hyperopt_trials.pkl`, o Ray Tune salva `ray_results/`, e os trials de treino retomam checkpoints do Trainer.
