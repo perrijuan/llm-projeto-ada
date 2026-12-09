@@ -196,11 +196,27 @@ def generate_and_score(model, tokenizer, examples, max_new_tokens: int, desc: st
     for index in tqdm(range(len(rows), len(examples)), desc=desc, unit="resposta",
                       total=len(examples), initial=len(rows)):
         example = examples[index]
+        answer, timing = generate_answer(model, tokenizer, example["Question"], max_new_tokens, return_timing=True)
         rows.append({"pergunta": example["Question"], "resposta_dataset": example["Answer"],
-                     "resposta_modelo": generate_answer(model, tokenizer, example["Question"], max_new_tokens)})
+                     "resposta_modelo": answer, **timing})
         if cache_path is not None:
             write_json(cache_path, rows)
     metrics = score_pairs([r["resposta_modelo"] for r in rows], [r["resposta_dataset"] for r in rows])
+
+    def percentile(values, quantile):
+        values = sorted(values)
+        position = (len(values) - 1) * quantile
+        lower = int(position)
+        upper = min(lower + 1, len(values) - 1)
+        fraction = position - lower
+        return values[lower] * (1 - fraction) + values[upper] * fraction
+
+    for key in ("ttft_seconds", "ttlt_seconds", "total_latency_seconds", "tpot_seconds", "tokens_per_second", "output_tokens"):
+        values = [float(row[key]) for row in rows if key in row]
+        if values:
+            metrics[f"gen_{key}_mean"] = sum(values) / len(values)
+            metrics[f"gen_{key}_p50"] = percentile(values, 0.5)
+            metrics[f"gen_{key}_p95"] = percentile(values, 0.95)
     return metrics, rows
 
 
@@ -239,9 +255,11 @@ def run_train_worker(config: dict) -> None:
     from mlflow_tracking import log_trial_results, log_trial_setup, trial_run
 
     out, seed = Path(config["output_dir"]), config["seed"]
-    study = optuna.load_study(study_name=config["study_name"], storage=config["storage"],
-                              pruner=make_pruner(config["pruner"], optuna))
-    trial = optuna.trial.Trial(study, config["trial_id"])
+    study = trial = None
+    if config.get("study_name") and config.get("trial_id") is not None:
+        study = optuna.load_study(study_name=config["study_name"], storage=config["storage"],
+                                  pruner=make_pruner(config["pruner"], optuna))
+        trial = optuna.trial.Trial(study, config["trial_id"])
     set_seed(seed)
     train_data, eval_data, _ = load_splits(Path(config["dataset"]), config["eval_ratio"],
                                            config["test_ratio"], config["split_seed"])
@@ -252,7 +270,7 @@ def run_train_worker(config: dict) -> None:
 
         def on_evaluate(self, args, state, control, metrics=None, **kwargs):
             loss = (metrics or {}).get("eval_loss")
-            if loss is None:
+            if loss is None or trial is None:
                 return
             epoch = max(1, round(state.epoch or 0))
             trial.report(-float(loss), epoch)  # estudo maximiza: menos loss = valor maior
@@ -312,7 +330,8 @@ def run_train_worker(config: dict) -> None:
             tokenizer.save_pretrained(str(adapter_dir))
             trainer.save_metrics("train", result.metrics)
             (out / "seed.txt").write_text(str(seed), encoding="utf-8")
-        val_metrics, rows = generate_and_score(model, tokenizer, rouge_examples, config["max_new_tokens"], "ROUGE validação",
+        validation_desc = f"ROUGE validação {config.get('context_label', '')}".strip()
+        val_metrics, rows = generate_and_score(model, tokenizer, rouge_examples, config["max_new_tokens"], validation_desc,
                                                cache_path=out / "val_respostas.json")
         metrics.update({f"val_{k}": v for k, v in val_metrics.items()})
         write_json(out / "val_respostas.json", rows)
@@ -338,7 +357,8 @@ def run_test_worker(config: dict) -> None:
     model, tokenizer = FastLanguageModel.from_pretrained(
         model_name=config["adapter_dir"], max_seq_length=config["max_length"], dtype=precision_dtype(),
         load_in_4bit=True, load_in_16bit=False, full_finetuning=False, text_only=True)
-    metrics, rows = generate_and_score(model, tokenizer, examples, config["max_new_tokens"], "ROUGE teste",
+    test_desc = f"ROUGE teste {config.get('context_label', '')}".strip()
+    metrics, rows = generate_and_score(model, tokenizer, examples, config["max_new_tokens"], test_desc,
                                        cache_path=out / "teste_respostas.json")
     write_json(out / "teste_respostas.json", rows)
     write_json(out / "teste_result.json", metrics)

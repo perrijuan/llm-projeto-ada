@@ -54,7 +54,10 @@ def load_model(model_name: str, max_length: int, seed: int):
 
 
 @torch.inference_mode()
-def generate_answer(model, tokenizer, question: str, max_new_tokens: int = 160) -> str:
+def generate_answer(model, tokenizer, question: str, max_new_tokens: int = 160, return_timing: bool = False):
+    import time
+    from transformers.generation.streamers import BaseStreamer
+
     prompt = tokenizer.apply_chat_template(
         make_messages(question),
         tokenize=False,
@@ -64,6 +67,20 @@ def generate_answer(model, tokenizer, question: str, max_new_tokens: int = 160) 
     inputs = tokenizer(prompt, return_tensors="pt", add_special_tokens=False)
     inputs = inputs.to(model.device)
     _ensure_generation_architecture(model)
+
+    class TimingStreamer(BaseStreamer):
+        def __init__(self):
+            self.first_token_at = None
+
+        def put(self, value):
+            if self.first_token_at is None:
+                self.first_token_at = time.perf_counter()
+
+        def end(self):
+            pass
+
+    streamer = TimingStreamer()
+    started = time.perf_counter()
     generated = model.generate(
         **inputs,
         max_new_tokens=max_new_tokens,
@@ -71,9 +88,25 @@ def generate_answer(model, tokenizer, question: str, max_new_tokens: int = 160) 
         use_cache=True,
         pad_token_id=tokenizer.pad_token_id,
         eos_token_id=tokenizer.eos_token_id,
+        **({"streamer": streamer} if return_timing else {}),
     )
+    finished = time.perf_counter()
     new_tokens = generated[0, inputs["input_ids"].shape[1]:]
-    return tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
+    answer = tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
+    if not return_timing:
+        return answer
+    total = finished - started
+    first = (streamer.first_token_at or finished) - started
+    token_count = int(new_tokens.shape[0])
+    timing = {
+        "ttft_seconds": first,
+        "ttlt_seconds": total,
+        "total_latency_seconds": total,
+        "output_tokens": token_count,
+        "tpot_seconds": (total - first) / max(token_count - 1, 1) if token_count else 0.0,
+        "tokens_per_second": token_count / total if total > 0 else 0.0,
+    }
+    return answer, timing
 
 
 def generate_previews(model, tokenizer, examples) -> list[dict[str, str]]:

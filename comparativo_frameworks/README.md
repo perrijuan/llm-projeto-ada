@@ -1,0 +1,88 @@
+# Comparativo Optuna × Hyperopt × Ray Tune — MultiClinSum2
+
+Este pacote roda um HPO comparativo separado do treinamento atual. Ele:
+
+- baixa `multiclinsum2_test_set_with_summaries.zip` do Zenodo automaticamente;
+- converte para `dados_multiclinsum2/multiclinsum2.xlsx`;
+- compara `unsloth/Qwen3.5-9B` e `unsloth/Qwen3.5-4B`;
+- executa Optuna, Hyperopt e Ray Tune sequencialmente, um trial por vez;
+- usa ROUGE-L de validação como objetivo;
+- registra ROUGE-1/2/L, Token-F1, Exact Match, TTFT, TTLT/tempo total, TPOT e tokens/s no MLflow;
+- grava tudo em `saida/<nome>/` dentro desta pasta.
+
+Observação de comparação: Optuna e Hyperopt usam TPE; Ray Tune usa o gerador padrão de busca aleatória (`BasicVariantGenerator`). Todos usam o mesmo espaço de busca, split, orçamento de trials, seed base e métricas.
+
+## 1. Preparar ambiente na RTX 5080
+
+Na raiz do repositório:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -U pip
+
+# RTX 5080 é Blackwell; use build CUDA recente compatível com o driver.
+python -m pip install -U torch torchvision --index-url https://download.pytorch.org/whl/cu130
+python -m pip install -U -r requirements.txt
+python -m pip install -U -r requirements-hpo.txt
+python -m pip install -U -r comparativo_frameworks/requirements.txt
+```
+
+Se o projeto já tiver `.venv`, basta instalar os dois arquivos de requirements dentro dele.
+
+## 2. Teste rápido sem GPU/treino
+
+Este smoke test cria resultados sintéticos e valida Optuna, Hyperopt, Ray Tune, MLflow, tqdm e geração dos CSV/plots:
+
+```bash
+cd comparativo_frameworks
+HPO_COMPARATIVO_FAKE_WORKER=1 ./rodar_comparativo.sh \
+  --dataset ../dataset/multiclinsum2.xlsx \
+  --nome smoke-frameworks --n-trials 1 --skip-test
+```
+
+Se `../dataset/multiclinsum2.xlsx` não existir, omita `--dataset` e o script baixará/converterá o dataset em `dados_multiclinsum2/`.
+
+## 3. Execução real
+
+```bash
+cd comparativo_frameworks
+./rodar_comparativo.sh --nome cmp-frameworks-mcs2 --max-length 2048
+```
+
+O padrão é 12 trials por framework por modelo: 3 frameworks × 2 modelos × 12 = 72 trials. Mesmo na RTX 5080 isso pode levar dias. Para uma primeira execução menor:
+
+```bash
+./rodar_comparativo.sh --nome cmp-frameworks-mcs2 --max-length 2048 --n-trials 4
+```
+
+Para retomar após interrupção, repita exatamente o mesmo comando e o mesmo `--nome`. O Optuna usa SQLite, o Hyperopt salva `hyperopt_trials.pkl`, o Ray Tune salva `ray_results/`, e os trials de treino retomam checkpoints do Trainer.
+
+## 4. Acompanhar
+
+O terminal mostra barras `tqdm` com modelo e framework, por exemplo `Qwen3.5-9B optuna`, além do progresso interno do Trainer. Para abrir o MLflow:
+
+```bash
+cd comparativo_frameworks
+../.venv/bin/mlflow ui --backend-store-uri sqlite:///saida/cmp-frameworks-mcs2/mlflow.db --port 5001
+```
+
+Arquivos principais:
+
+- `saida/<nome>/comparacao_frameworks.csv/json/png` — comparação final de HPO;
+- `saida/<nome>/tokens_por_segundo.png` — tokens/s médio no teste por modelo/framework;
+- `saida/<nome>/<modelo>/<framework>/trials.csv` — métricas de cada trial;
+- `saida/<nome>/<modelo>/<framework>/trial_*/adapter/` — adapters LoRA;
+- `saida/<nome>/mlflow.db` e `mlartifacts/` — rastreamento MLflow.
+
+## 5. Métricas de latência
+
+Cada resposta gerada registra:
+
+- `ttft_seconds`: tempo até o primeiro token, incluindo prefill;
+- `ttlt_seconds` / `total_latency_seconds`: tempo total de geração;
+- `tpot_seconds`: tempo médio por token depois do primeiro;
+- `tokens_per_second`: tokens gerados por segundo;
+- `output_tokens`: número de tokens gerados.
+
+Os agregados aparecem como média, P50 e P95 em validação/teste. Para comparar 9B × 4B, use principalmente `test_gen_tokens_per_second_mean`, `test_gen_ttft_seconds_p50` e `test_gen_ttlt_seconds_p50` no MLflow ou em `trials.csv`/`comparacao_frameworks.csv`.

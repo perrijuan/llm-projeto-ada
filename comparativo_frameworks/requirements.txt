@@ -1,0 +1,8 @@
+# Dependências extras do comparativo Optuna × Hyperopt × Ray Tune.
+# Antes instale as dependências normais do projeto na raiz do repositório.
+hyperopt>=0.2.7,<0.3
+setuptools<81
+ray[tune]>=2.9,<3
+tqdm>=4.66
+matplotlib>=3.8
+mlflow>=3,<4
