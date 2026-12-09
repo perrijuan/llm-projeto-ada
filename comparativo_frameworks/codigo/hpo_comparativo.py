@@ -690,10 +690,17 @@ def run_test_worker(config: dict) -> None:
 def _worker_pid_running(pid_path: Path, config_path: Path) -> int | None:
     try:
         pid = int(pid_path.read_text(encoding="utf-8").strip())
-        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
     except (OSError, ValueError):
         return None
-    return pid if str(config_path).encode() in cmdline else None
+    try:
+        import psutil
+    except ImportError:
+        return None
+    try:
+        cmdline = psutil.Process(pid).cmdline()
+    except psutil.Error:
+        return None
+    return pid if str(config_path) in cmdline else None
 
 def configure_tracking(output: Path, experiment_name: str, tracking_uri=None):
     """Configure the local SQLite store and artifact directory (or a supplied URI)."""
@@ -825,7 +832,8 @@ def spawn_worker(mode: str, config: dict, config_path: Path, log_path: Path) -> 
     with log_path.open("a", encoding="utf-8") as log:
         if log_path.stat().st_size:
             log.write(f"\n===== reinício do worker em {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} =====\n")
-        process = subprocess.Popen([sys.executable, str(script), f"--{mode}-worker", str(config_path)],
+        print(f"Log do worker: {log_path}", flush=True)
+        process = subprocess.Popen([sys.executable, "-u", str(script), f"--{mode}-worker", str(config_path)],
                                    cwd=PACKAGE_DIR, env=worker_env(config), stdout=log, stderr=subprocess.STDOUT)
         pid_path.write_text(str(process.pid), encoding="utf-8")
         return process.wait()
