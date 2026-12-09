@@ -118,7 +118,7 @@ class ResponseGenerationTests(unittest.TestCase):
         ])
         generations = [e for e in self.events if e[0] == "generate"]
         self.assertEqual([e[2:] for e in generations[:2]], [e[2:] for e in generations[2:]])
-        records = [json.loads(line) for line in self.paths["results_path"].read_text().splitlines()]
+        records = [json.loads(line) for line in self.paths["results_path"].read_text(encoding="utf-8").splitlines()]
         with self.paths["csv_path"].open(encoding="utf-8-sig", newline="") as stream:
             csv_records = list(csv.DictReader(stream))
         self.assertEqual(csv_records, [{k: str(v) for k, v in row.items()} for row in records])

@@ -24,6 +24,7 @@ unsloth_compiled_cache/
 # Dados locais: versiona somente as instruções
 dataset/*
 !dataset/README.md
+comparativo_frameworks/dados_multiclinsum2/
 
 # Modelos, resultados, bancos e logs
 saida/

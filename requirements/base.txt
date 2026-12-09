@@ -12,6 +12,10 @@ pillow
 openpyxl>=3.1,<4
 tqdm>=4.66,<5
 
+# Métricas opcionais da avaliação final.
+bert-score
+ollama
+
 # Gráficos do benchmark (backend Agg, sem GUI).
 matplotlib>=3.8,<4
 

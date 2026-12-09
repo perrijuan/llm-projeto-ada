@@ -35,7 +35,10 @@ A justificativa e as referências de engenharia de ML estão em
 ## Instalação
 
 Use Python 3.10+ e instale primeiro o PyTorch adequado à sua GPU pelo
-[seletor oficial](https://pytorch.org/get-started/locally/). Depois:
+[seletor oficial](https://pytorch.org/get-started/locally/). Enquanto o Unsloth
+exigir `torch<2.15`, não instale o torch 2.15+: em CUDA 13 use, por exemplo,
+`python -m pip install torch==2.14.1+cu130 torchvision==0.29.1+cu130 --index-url https://download.pytorch.org/whl/cu130`.
+Depois:
 
 ```bash
 python3 -m venv .venv

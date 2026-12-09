@@ -43,8 +43,10 @@ conda activate perri_dl
 git pull origin teste-hyperparametros-perri
 
 # 3) Instalar/atualizar dependências (não precisa pip install -e .)
+# Não use `-U torch` sem versão: torch 2.15+ ainda não é aceito pelo Unsloth e o pip pode trocar o build CUDA por CPU.
 python -m pip install -U pip
-python -m pip install -U torch torchvision --index-url https://download.pytorch.org/whl/cu130
+python -m pip install torch==2.14.1+cu130 torchvision==0.29.1+cu130 --index-url https://download.pytorch.org/whl/cu130
+python -m pip install -U mslk --index-url https://download.pytorch.org/whl/cu130
 python -m pip install -U -r comparativo_frameworks\dependencias\requirements.txt
 
 # 4) Baixar os modelos para o cache do Hugging Face (uma vez, com internet)
@@ -80,7 +82,9 @@ source .venv/bin/activate
 python -m pip install -U pip
 
 # RTX 5080 é Blackwell; use build CUDA recente compatível com o driver.
-python -m pip install -U torch torchvision --index-url https://download.pytorch.org/whl/cu130
+# A versão precisa ficar abaixo de torch 2.15 enquanto o Unsloth exigir torch<2.15.
+python -m pip install torch==2.14.1+cu130 torchvision==0.29.1+cu130 --index-url https://download.pytorch.org/whl/cu130
+python -m pip install -U mslk --index-url https://download.pytorch.org/whl/cu130
 python -m pip install -U -r comparativo_frameworks/dependencias/requirements.txt
 ```
 
@@ -163,9 +167,13 @@ Tudo na raiz do repositório, no Anaconda PowerShell Prompt (ou PowerShell com c
 ```powershell
 conda activate perri_dl
 cd "C:\caminho\llm-projeto-ada-teste-hyperparametros-perri"
-python -m pip install -U torch torchvision --index-url https://download.pytorch.org/whl/cu130
+python -m pip install torch==2.14.1+cu130 torchvision==0.29.1+cu130 --index-url https://download.pytorch.org/whl/cu130
+python -m pip install -U mslk --index-url https://download.pytorch.org/whl/cu130
 python -m pip install -U -r comparativo_frameworks/dependencias/requirements.txt
+python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
 ```
+
+O último comando precisa mostrar `2.14.1+cu130` e `True`. Se mostrar `+cpu` ou `False`, o PyTorch CUDA foi substituído; refaça a primeira linha do torch com `--force-reinstall`.
 
 Não é necessário `pip install -e .`; o comparativo é autônomo e não importa `ada_llm`.
 
@@ -210,6 +218,9 @@ Abra http://127.0.0.1:5001.
 | `No module named 'ada_llm'` | Você está rodando uma cópia antiga; baixe/atualize esta branch. O script atual não importa `ada_llm`. |
 | Modelo não encontrado / `LocalEntryNotFoundError` | Modelo fora do cache: rode o passo 2 com internet ou execute o treino uma vez com `--online`. |
 | `Modo offline: coloque ... multiclinsum2.xlsx` | Dataset ausente: rode `--online --dry-run` com internet ou passe `--dataset C:\...\multiclinsum2.xlsx`. |
+| `Este treino requer uma GPU NVIDIA com CUDA` ou `torch.cuda.is_available()` retorna `False` | O pip instalou PyTorch `+cpu`. Reinstale `torch==2.14.1+cu130 torchvision==0.29.1+cu130` pelo índice `cu130`, sem usar `-U torch` sem versão. |
+| `c10.dll` / `WinError 1114` ao importar torch | Instale o Visual C++ Redistributable x64 atualizado (`https://aka.ms/vc14/vc_redist.x64.exe`) e abra outro PowerShell. |
+| Terminal parece parado após `trial 0000` | O treino roda em subprocesso. Abra o `worker.log` indicado no terminal; ele agora é gravado sem buffer. Também confira `nvidia-smi` para ver uso da GPU. |
 
 ## 4. Acompanhar
 
