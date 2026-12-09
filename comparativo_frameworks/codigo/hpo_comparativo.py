@@ -59,6 +59,17 @@ def fixed_params(params: dict) -> dict:
     return dict(params) | {"logging_steps": 5, "weight_decay": 0.0, "lr_scheduler_type": "linear"}
 
 
+OFFLINE_ENV = {
+    "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1",
+    "HF_HUB_DISABLE_TELEMETRY": "1", "DO_NOT_TRACK": "1", "RAY_USAGE_STATS_ENABLED": "0",
+}
+
+
+def offline_env() -> dict:
+    """Variáveis de modo offline já definidas no ambiente, para repassar aos workers."""
+    return {key: os.environ[key] for key in OFFLINE_ENV if key in os.environ}
+
+
 def numeric_metrics(result: dict) -> dict:
     return {k: float(v) for k, v in result.items()
             if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))}
@@ -74,6 +85,9 @@ def ensure_dataset(data_dir: Path) -> Path:
     xlsx_path = data_dir / "multiclinsum2.xlsx"
     if xlsx_path.is_file():
         return xlsx_path
+    if not zip_path.is_file() and os.environ.get("HF_HUB_OFFLINE") == "1":
+        raise FileNotFoundError(
+            f"Modo offline: coloque {ZIP_NAME} ou multiclinsum2.xlsx em {data_dir}, ou use --dataset.")
     if not zip_path.is_file():
         print(f"Baixando {ZIP_NAME} para {zip_path}")
         meta = requests.get(f"https://zenodo.org/api/records/{ZENODO_RECORD}/files", timeout=60).json()
@@ -379,7 +393,7 @@ def run_ray(model_id: str, args, framework_dir: Path, common: dict, parent_run_i
         # não basta no Windows (ModuleNotFoundError: ada_llm nos trials).
         ray.init(include_dashboard=False, log_to_driver=False, ignore_reinit_error=True,
                  runtime_env={"py_modules": [str(SRC / "ada_llm")],
-                              "env_vars": {"PYTHONPATH": pythonpath}})
+                              "env_vars": {"PYTHONPATH": pythonpath, **offline_env()}})
     storage_root = framework_dir / "ray_results"
     storage_root.mkdir(parents=True, exist_ok=True)
     experiment_name = f"{args.nome}-{model_tag(model_id)}-ray"
@@ -488,6 +502,8 @@ def parse_args(argv=None):
     parser.add_argument("--skip-test", action="store_true")
     parser.add_argument("--gpu", help="Índice da GPU (CUDA_VISIBLE_DEVICES).")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--offline", action="store_true",
+                        help="Sem internet: usa só modelos no cache do Hugging Face e dataset local.")
     args = parser.parse_args(argv)
     if not NOME_VALIDO.match(args.nome):
         parser.error("--nome deve ter só letras, números, ponto, hífen ou sublinhado.")
@@ -507,6 +523,8 @@ def main(argv=None) -> None:
     args = parse_args(argv)
     if args.gpu is not None:
         os.environ["CUDA_VISIBLE_DEVICES"] = args.gpu
+    if args.offline:
+        os.environ.update(OFFLINE_ENV)
     dataset = args.dataset.expanduser().resolve() if args.dataset else ensure_dataset(args.data_dir.expanduser().resolve())
     output = (args.output_root / args.nome).expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
