@@ -375,8 +375,11 @@ def run_ray(model_id: str, args, framework_dir: Path, common: dict, parent_run_i
     }
     if not ray.is_initialized():
         pythonpath = os.pathsep.join((str(SRC), str(ROOT)))
+        # py_modules envia o pacote ada_llm aos workers do Ray; só PYTHONPATH
+        # não basta no Windows (ModuleNotFoundError: ada_llm nos trials).
         ray.init(include_dashboard=False, log_to_driver=False, ignore_reinit_error=True,
-                 runtime_env={"env_vars": {"PYTHONPATH": pythonpath}})
+                 runtime_env={"py_modules": [str(SRC / "ada_llm")],
+                              "env_vars": {"PYTHONPATH": pythonpath}})
     storage_root = framework_dir / "ray_results"
     storage_root.mkdir(parents=True, exist_ok=True)
     experiment_name = f"{args.nome}-{model_tag(model_id)}-ray"
