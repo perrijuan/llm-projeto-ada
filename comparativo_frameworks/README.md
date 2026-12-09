@@ -113,6 +113,61 @@ python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mc
 
 O modo offline liga `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, `HF_DATASETS_OFFLINE`, desliga a telemetria do Ray e do Hugging Face e repassa tudo aos trials do Ray Tune, do Optuna e do Hyperopt. Se o dataset não estiver na pasta, o script para com uma mensagem em vez de tentar baixar.
 
+### 3.2 Windows (PowerShell) passo a passo
+
+Tudo na raiz do repositório, no Anaconda PowerShell Prompt (ou PowerShell com conda).
+
+**1. Ativar o env e instalar o projeto (uma vez por pasta nova ou ZIP novo)**
+
+```powershell
+conda activate perri_dl
+cd "C:\caminho\llm-projeto-ada-teste-hyperparametros-perri"
+python -m pip install -e . --no-deps
+python -c "import ada_llm; print(ada_llm.__file__)"   # deve mostrar ...\src\ada_llm\__init__.py
+```
+
+**2. Preparar modelos e dataset (uma vez, com internet)**
+
+```powershell
+python -c "from huggingface_hub import snapshot_download as d; [d(m) for m in ['unsloth/Qwen3.5-9B','unsloth/Qwen3.5-4B']]"
+python comparativo_frameworks/codigo/hpo_comparativo.py --online --dry-run
+```
+
+**3. Rodar (offline, padrão)**
+
+```powershell
+ray stop --force
+python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2 --max-length 2048
+```
+
+Teste curto: acrescente `--n-trials 1`. Só um framework: `--frameworks ray` (ou `optuna`, `hyperopt`). Escolher GPU: `--gpu 0`.
+
+**4. Retomar após queda:** repita o mesmo comando com o mesmo `--nome`.
+
+**5. Ver no MLflow**
+
+```powershell
+mlflow ui --backend-store-uri sqlite:///comparativo_frameworks/saida/cmp-frameworks-mcs2/mlflow.db --port 5001
+```
+
+Abra http://127.0.0.1:5001.
+
+**Opções novas**
+
+| Opção | O que faz |
+|---|---|
+| (nenhuma) | Offline: usa só modelos do cache do Hugging Face e dataset local; desliga estatísticas do Unsloth e telemetria do Ray/HF. |
+| `--online` | Permite baixar modelos, dataset e pacotes. |
+| `--offline` | Igual ao padrão (mantida por compatibilidade). |
+
+**Erros comuns**
+
+| Erro | Solução |
+|---|---|
+| `No module named 'ada_llm'` | Rode o passo 1 (`pip install -e . --no-deps`) e `ray stop --force`. |
+| Modelo não encontrado / `LocalEntryNotFoundError` | Modelo fora do cache: rode o passo 2 com internet. |
+| `Modo offline: coloque ... multiclinsum2.xlsx` | Dataset ausente: rode `--online --dry-run` com internet ou passe `--dataset C:\...\multiclinsum2.xlsx`. |
+
 ## 4. Acompanhar
 
 O terminal mostra barras `tqdm` com modelo e framework, por exemplo `Qwen3.5-9B optuna`, além do progresso interno do Trainer. Para abrir o MLflow:
