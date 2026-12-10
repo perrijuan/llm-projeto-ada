@@ -675,8 +675,8 @@ def write_comparison(summaries: list[dict], output: Path) -> list[Path]:
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dataset", type=Path, required=True, help="Arquivo .xlsx com colunas question e answer.")
-    parser.add_argument("--nome", required=True, help="Nome da comparação; grava em saida/<nome>/.")
+    parser.add_argument("--dataset", type=Path, help="Arquivo .xlsx com colunas question e answer.")
+    parser.add_argument("--nome", help="Nome da comparação; grava em saida/<nome>/.")
     parser.add_argument("--samplers", default=",".join(SAMPLERS), help=f"Lista separada por vírgula: {','.join(SAMPLERS)}.")
     parser.add_argument("--n-trials", type=int, default=12, help="Orçamento de trials por otimizador (igual para todos).")
     parser.add_argument("--pruner", choices=PRUNERS, default="asha", help="Pruner por eval_loss, igual para todos.")
@@ -699,6 +699,8 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if args.train_worker or args.test_worker:
         return args
+    if args.dataset is None or args.nome is None:
+        parser.error("--dataset e --nome são obrigatórios fora do modo worker.")
     if not NOME_VALIDO.match(args.nome):
         parser.error("--nome deve ter só letras, números, ponto, hífen ou sublinhado (sem barras).")
     args.dataset = args.dataset.expanduser().resolve()
