@@ -318,12 +318,14 @@ def read_examples(dataset_path: Path) -> list[dict[str, str]]:
 
         question_index = headers.index("question")
         answer_index = headers.index("answer")
+        lang_index = headers.index("lang") if "lang" in headers else None
         examples = []
         for row in rows:
             question = clean_text(row[question_index])
             answer = clean_text(row[answer_index])
+            lang = clean_text(row[lang_index]) if lang_index is not None else ""
             if question and answer:
-                examples.append({"Question": question, "Answer": answer})
+                examples.append({"Question": question, "Answer": answer, "lang": lang})
         return examples
     finally:
         workbook.close()
@@ -432,11 +434,15 @@ def _ensure_generation_architecture(model) -> None:
     if config is not None and not getattr(config, "architectures", None):
         config.architectures = [type(core).__name__]
 
-def load_splits(dataset: Path, eval_ratio: float, test_ratio: float, split_seed: int):
+def load_splits(dataset: Path, eval_ratio: float, test_ratio: float, split_seed: int, lang: str | None = None):
     """Treino/validação/teste fixos pela split_seed; o teste nunca entra no HPO."""
     from datasets import Dataset
 
     examples = read_examples(dataset)
+    if lang:
+        examples = [example for example in examples if example.get("lang", "").lower() == lang.lower()]
+        if not examples:
+            raise ValueError(f"Nenhum exemplo encontrado para lang={lang!r} em {dataset}.")
     n = len(examples)
     n_test, n_eval = max(1, round(n * test_ratio)), max(1, round(n * eval_ratio))
     if n - n_test - n_eval < 1:
@@ -1291,6 +1297,7 @@ def parse_args(argv=None):
     parser.add_argument("--output-root", type=Path, default=PACKAGE_DIR / "saida")
     parser.add_argument("--frameworks", default=",".join(FRAMEWORKS))
     parser.add_argument("--model-ids", default=DEFAULT_MODELS)
+    parser.add_argument("--lang", help="Filtra o XLSX por idioma, por exemplo pt para português.")
     parser.add_argument("--n-trials", type=int, default=12, help="Trials por framework e por modelo.")
     parser.add_argument("--max-length", type=int, default=2048)
     parser.add_argument("--max-new-tokens", type=int, default=256)
@@ -1344,9 +1351,14 @@ def main(argv=None) -> None:
                 f"Para não misturar os resultados, use um novo --nome, por exemplo "
                 f"{args.nome}-e3, ou mova/apague a pasta antiga."
             )
-    train, val, test = load_splits(dataset, args.eval_ratio, args.test_ratio, args.split_seed)
+        if previous.get("lang") != args.lang:
+            raise SystemExit(
+                f"{output} já contém uma execução com lang={previous.get('lang')!r}. "
+                "Para não misturar idiomas, use outro --nome ou repita o mesmo --lang."
+            )
+    train, val, test = load_splits(dataset, args.eval_ratio, args.test_ratio, args.split_seed, args.lang)
     spec = {
-        "dataset": str(dataset), "frameworks": args.framework_list, "model_ids": args.model_list,
+        "dataset": str(dataset), "lang": args.lang, "frameworks": args.framework_list, "model_ids": args.model_list,
         "n_trials_por_framework_modelo": args.n_trials, "max_length": args.max_length,
         "split": {"treino": len(train), "validacao": len(val), "teste": len(test)},
         "search_space": SEARCH_SPACE, "fixed_num_train_epochs": FIXED_NUM_TRAIN_EPOCHS,

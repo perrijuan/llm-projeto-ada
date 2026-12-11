@@ -59,6 +59,12 @@ ray stop --force
 # 7) Teste real curto: 1 trial por framework por modelo (6 trials no total)
 python comparativo_frameworks\codigo\hpo_comparativo.py --nome cmp-frameworks-mcs2-e3 --max-length 2048 --online --n-trials 1
 
+# 7a) Somente português (lang=pt) + somente Hyperopt, teste curto
+python comparativo_frameworks\codigo\hpo_comparativo.py --nome cmp-pt-hyperopt-e3 --lang pt --frameworks hyperopt --max-length 2048 --online --n-trials 1
+
+# 7b) Somente português (lang=pt) + somente Ray Tune, teste curto
+python comparativo_frameworks\codigo\hpo_comparativo.py --nome cmp-pt-ray-e3 --lang pt --frameworks ray --max-length 2048 --online --n-trials 1
+
 # 8) Execução completa: 12 trials por framework por modelo (72 trials no total)
 python comparativo_frameworks\codigo\hpo_comparativo.py --nome cmp-frameworks-mcs2-e3 --max-length 2048 --online
 
@@ -183,7 +189,7 @@ ray stop --force
 python comparativo_frameworks/codigo/hpo_comparativo.py --nome cmp-frameworks-mcs2-e3 --max-length 2048
 ```
 
-Teste curto: acrescente `--n-trials 1`. Só um framework: `--frameworks ray` (ou `optuna`, `hyperopt`). Escolher GPU: `--gpu 0`.
+Teste curto: acrescente `--n-trials 1`. Só um framework: `--frameworks ray` (ou `optuna`, `hyperopt`). Só português: `--lang pt`. Escolher GPU: `--gpu 0`.
 
 **4. Retomar após queda:** repita o mesmo comando com o mesmo `--nome`.
 
@@ -202,6 +208,8 @@ Abra http://127.0.0.1:5001.
 | (nenhuma) | Offline: usa só modelos do cache do Hugging Face e dataset local; desliga estatísticas do Unsloth e telemetria do Ray/HF. |
 | `--online` | Permite baixar modelos e dataset. |
 | `--offline` | Igual ao padrão (explícito). |
+| `--lang pt` | Usa apenas as linhas portuguesas do MultiClinSum-2 (947 pares; split aproximado 757/95/95). |
+| `--frameworks hyperopt` ou `--frameworks ray` | Roda um framework por vez, em processos/comandos separados. |
 
 **Erros comuns**
 
