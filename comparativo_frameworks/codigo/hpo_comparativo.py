@@ -453,11 +453,11 @@ def load_splits(dataset: Path, eval_ratio: float, test_ratio: float, split_seed:
     return second["train"], second["test"], first["test"]
 
 
-def training_kwargs(params: dict, output_dir: Path, seed: int, max_length: int) -> dict:
+def training_kwargs(params: dict, output_dir: Path, seed: int, max_length: int, save_steps: int = 10) -> dict:
     return dict(
         output_dir=str(output_dir), dataset_text_field="text", max_length=max_length,
         per_device_train_batch_size=1, per_device_eval_batch_size=1, gradient_accumulation_steps=4,
-        **params, eval_strategy="epoch", save_strategy="steps", save_steps=50,
+        **params, eval_strategy="epoch", save_strategy="steps", save_steps=save_steps,
         save_total_limit=2, optim="adamw_8bit",
         **precision_kwargs(), packing=False, gradient_checkpointing=True,
         report_to="mlflow", seed=seed, data_seed=seed, dataset_num_proc=1, disable_tqdm=False,
@@ -583,7 +583,7 @@ def run_train_worker(config: dict) -> None:
         trial = optuna.trial.Trial(study, config["trial_id"])
     set_seed(seed)
     train_data, eval_data, _ = load_splits(Path(config["dataset"]), config["eval_ratio"],
-                                           config["test_ratio"], config["split_seed"])
+                                           config["test_ratio"], config["split_seed"], config.get("lang"))
     rouge_examples = eval_data.select(range(min(config["rouge_samples"], len(eval_data))))
 
     class PruneOnEvalLoss(TrainerCallback):
@@ -617,7 +617,8 @@ def run_train_worker(config: dict) -> None:
         else:
             model, tokenizer = load_model(config["model_id"], config["max_length"], seed)
             FastLanguageModel.for_training(model)
-            args = SFTConfig(**training_kwargs(config["params"], out, seed, config["max_length"]))
+            args = SFTConfig(**training_kwargs(config["params"], out, seed, config["max_length"],
+                                               config.get("save_steps", 10)))
             pruning = PruneOnEvalLoss()
             trainer = SFTTrainer(model=model, processing_class=tokenizer, args=args,
                                  train_dataset=format_dataset(train_data, tokenizer),
@@ -675,7 +676,7 @@ def run_test_worker(config: dict) -> None:
 
     set_seed(config["seed"])
     _, _, test_data = load_splits(Path(config["dataset"]), config["eval_ratio"],
-                                  config["test_ratio"], config["split_seed"])
+                                  config["test_ratio"], config["split_seed"], config.get("lang"))
     examples = test_data.select(range(min(config["test_samples"], len(test_data))))
     out = Path(config["output_dir"])
     model, tokenizer = FastLanguageModel.from_pretrained(
@@ -1300,6 +1301,7 @@ def parse_args(argv=None):
     parser.add_argument("--lang", help="Filtra o XLSX por idioma, por exemplo pt para português.")
     parser.add_argument("--n-trials", type=int, default=12, help="Trials por framework e por modelo.")
     parser.add_argument("--max-length", type=int, default=2048)
+    parser.add_argument("--save-steps", type=int, default=10, help="Passos entre checkpoints retomáveis do treino.")
     parser.add_argument("--max-new-tokens", type=int, default=256)
     parser.add_argument("--rouge-samples", type=int, default=64)
     parser.add_argument("--test-samples", type=int, default=200)
@@ -1326,8 +1328,8 @@ def parse_args(argv=None):
     args.model_list = [x.strip() for x in args.model_ids.split(",") if x.strip()]
     if not args.model_list:
         parser.error("--model-ids vazio.")
-    if args.n_trials < 1 or args.max_length < 1 or args.rouge_samples < 1 or args.test_samples < 1:
-        parser.error("n-trials, max-length, rouge-samples e test-samples devem ser positivos.")
+    if args.n_trials < 1 or args.max_length < 1 or args.rouge_samples < 1 or args.test_samples < 1 or args.save_steps < 1:
+        parser.error("n-trials, max-length, save-steps, rouge-samples e test-samples devem ser positivos.")
     return args
 
 
@@ -1360,6 +1362,7 @@ def main(argv=None) -> None:
     spec = {
         "dataset": str(dataset), "lang": args.lang, "frameworks": args.framework_list, "model_ids": args.model_list,
         "n_trials_por_framework_modelo": args.n_trials, "max_length": args.max_length,
+        "save_steps": args.save_steps,
         "split": {"treino": len(train), "validacao": len(val), "teste": len(test)},
         "search_space": SEARCH_SPACE, "fixed_num_train_epochs": FIXED_NUM_TRAIN_EPOCHS,
         "objective": "maximize val_rouge_l",
@@ -1375,8 +1378,8 @@ def main(argv=None) -> None:
     write_json(output / "comparativo_config.json", spec)
     tracking_uri, _ = configure_tracking(output, args.experiment_name, args.tracking_uri)
     storage = sqlite_uri(output / "optuna-comparativo.db")
-    common = dict(dataset=str(dataset), eval_ratio=args.eval_ratio, test_ratio=args.test_ratio,
-                  split_seed=args.split_seed, seed=args.seed, max_length=args.max_length,
+    common = dict(dataset=str(dataset), lang=args.lang, eval_ratio=args.eval_ratio, test_ratio=args.test_ratio,
+                  split_seed=args.split_seed, seed=args.seed, max_length=args.max_length, save_steps=args.save_steps,
                   max_new_tokens=args.max_new_tokens, rouge_samples=args.rouge_samples,
                   test_samples=args.test_samples, pruner="none", storage=storage, tracking_uri=tracking_uri,
                   script_path=str(Path(__file__).resolve()), offline=not args.online)

@@ -76,6 +76,8 @@ mlflow ui --backend-store-uri sqlite:///comparativo_frameworks/saida/cmp-framewo
 
 Depois que modelos e dataset já estiverem no cache, `--online` pode ser removido. Para retomar uma execução interrompida, repita exatamente o mesmo comando do passo 7 ou 8 com o mesmo `--nome`.
 
+Se o PC desligar, os arquivos ficam em `comparativo_frameworks\saida\<nome>\`, não na pasta `saida` da raiz. Os checkpoints retomáveis ficam em `...\saida\<nome>\<modelo>\<framework>\trial_*\checkpoint-*`. O padrão atual salva checkpoint a cada 10 passos (`--save-steps 10`); se o desligamento acontecer antes do primeiro checkpoint, aquele trecho inicial precisa ser refeito. Durante a geração das respostas, `val_respostas.json` e `teste_respostas.json` são gravados incrementalmente a cada resposta.
+
 ## 1. Preparar ambiente na RTX 5080
 
 Na raiz do repositório:
@@ -210,6 +212,7 @@ Abra http://127.0.0.1:5001.
 | `--offline` | Igual ao padrão (explícito). |
 | `--lang pt` | Usa apenas as linhas portuguesas do MultiClinSum-2 (947 pares; split aproximado 757/95/95). |
 | `--frameworks hyperopt` ou `--frameworks ray` | Roda um framework por vez, em processos/comandos separados. |
+| `--save-steps 10` | Salva checkpoint retomável a cada 10 passos; use `--save-steps 1` para máxima proteção contra desligamento, com mais custo de disco/tempo. |
 
 **Erros comuns**
 
